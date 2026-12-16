@@ -20,4 +20,5 @@ export function getProvider(
 }
 
 export * from "./config";
+export { OpenCodeGoProvider } from "./opencode";
 export * from "./provider";

@@ -12,7 +12,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "evaluate:scenes": "tsx scripts/evaluate-scenes.ts",
+    "verify:infra": "tsx scripts/verify-phase6.ts"
   },
   "engines": {
     "node": ">=22"
@@ -50,6 +52,7 @@
     "eslint-config-next": "^16.5.2",
     "jsdom": "^29.1.1",
     "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.16",
     "typescript": "^6.0.3",
     "vitest": "^4.1.12"
   }
