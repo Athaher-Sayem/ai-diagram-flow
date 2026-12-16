@@ -140,7 +140,9 @@ export async function POST(request: Request): Promise<Response> {
       try {
         await repository.insert({
           id: lessonId,
-          topic: input.topic,
+          // Keep the canonical stored topic so repeated prompts with different
+          // casing/whitespace show a consistent title in history and shares.
+          topic: content.topic,
           topicHash,
           material: input.material ?? null,
           scene: content.scene,

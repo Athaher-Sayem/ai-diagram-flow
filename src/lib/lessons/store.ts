@@ -153,10 +153,12 @@ function createDefaultRepository(): LessonRepository {
 /** Process-wide repository singleton: Postgres when DATABASE_URL is set, else memory. */
 export function getLessonRepository(): LessonRepository {
   const globalStore = globalThis as StoreGlobal;
-  if (!globalStore.__theaterLessonRepository) {
-    globalStore.__theaterLessonRepository = createDefaultRepository();
-  }
-  return globalStore.__theaterLessonRepository;
+  const existing = globalStore.__theaterLessonRepository;
+  // Recreate if missing or if a hot reload left an outdated implementation behind.
+  if (existing && typeof existing.listByOwner === "function") return existing;
+  const repository = createDefaultRepository();
+  globalStore.__theaterLessonRepository = repository;
+  return repository;
 }
 
 /** Used by tests to replace the repository with an isolated in-memory instance. */

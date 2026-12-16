@@ -2,7 +2,7 @@
 
 Type any topic or paste study material. The app plays an animated, step-by-step diagram of what happens behind the scenes, with a clear explanation beside the stage and a complete written answer below.
 
-- **Live site:** _added after the production deployment is verified (see "Deployment")_
+- **Live site:** <https://ai-diagram-flow.vercel.app>
 - **Repository:** <https://github.com/Athaher-Sayem/ai-diagram-flow>
 - **Product brief:** `Master prompt theater-mode visual learning website.md`
 
@@ -117,10 +117,12 @@ Notes:
 
 ## Evaluations and verification
 
-- **Scene generation (live):** `docs/evaluations/phase-3-live-evaluation.md` — 12 topics across the five templates on `deepseek-v4.1-flash`: 9/12 produced valid scenes passing all readability heuristics (all five templates observed); 3/12 failed with upstream provider timeouts after 3 × 120 s attempts (the topics were retried individually later and generated successfully).
-- **Infrastructure:** `npm run verify:infra` passed against Neon Postgres (schema, insert/get/update, topic hash lookup, owner history, share ids, non-UUID guard, cleanup) and a local `redis:7-alpine` container (SET/GET, INCR/EXPIRE/TTL, rate limiter, lesson cache round-trip, `KEYS tflow:v1:topic:*`).
-- **Browser tests:** Playwright covers playback/theater/keyboard-only navigation, theater focus trap, mobile layout, reduced motion, axe accessibility audit, generation streaming/errors, written answer/step sync/follow-ups, history/reopen/share (mocked network), and the example scenes.
-- **Unit/integration tests:** Vitest covers scene validation, player engine/timeline/camera, layout/geometry, prompt parsing, provider adapter, answer parsing/planning, streaming client, turn reducer, cache stores, Postgres/Redis adapters (unit), visitor cookies, rate limiting, and the API routes.
+- **Online production check (2026-12-17 UTC, <https://ai-diagram-flow.vercel.app>):** a cold lesson ("How a for loop repeats work in a program") generated and saved in **163.8 s** (loop template, 9 steps, 7 nodes, 5 answer sections, `saved: true`); an identical repeat (case/whitespace variant) returned in **0.4 s** with `cached: true` and no AI call through the Neon `topic_hash` lookup; `GET /api/lessons/:id`, `GET /api/history`, `POST /api/lessons/:id/share`, and the public `/s/:shareId` page (read-only, no follow-up form) all returned 200. A second warm topic ("How HTTP caching works with ETags") also returned `cached: true` on production.
+- **Local production server with Neon Postgres + real Redis (`redis:7-alpine`):** repeated topic hit the Redis key `tflow:v1:topic:<sha256>` in **539 ms** with `cached: true` and no AI call; a cold ETags attempt hit an upstream timeout (364.5 s) and the next attempt succeeded in 96.5 s and populated Redis.
+- **Scene generation (live):** `docs/evaluations/phase-3-live-evaluation.md` — 12 topics across the five templates on `deepseek-v4.1-flash`: 9/12 produced valid scenes passing all readability heuristics (all five templates observed); 3/12 failed with upstream provider timeouts after 3 × 120 s attempts (the for-loop topic timed out during that batch and generated successfully live later).
+- **Infrastructure:** `npm run verify:infra` passed against Neon Postgres (schema, insert/get/update, topic hash lookup, owner history, share ids, non-UUID guard, cleanup) and a local Redis container (SET/GET, INCR/EXPIRE/TTL, rate limiter, lesson cache round-trip, `KEYS tflow:v1:topic:*`).
+- **Browser tests (Playwright, 21 tests):** playback/theater/keyboard-only navigation, theater focus trap, mobile layout, reduced motion, axe accessibility audit, generation streaming/errors, written answer/step sync/follow-ups, history/reopen/share, and the example scenes.
+- **Unit/integration tests (Vitest, 34 files / 256 tests):** scene validation, player engine/timeline/camera/store, layout/geometry, prompt parsing, provider adapter, answer parsing/planning, streaming client, turn reducer, cache stores (memory, Upstash REST, RESP TCP), Postgres/Redis adapters, visitor cookies, rate limiting, TheaterApp state flows with stubbed children, and the API routes. Coverage: **82.45% statements, 84.72% lines, 82.17% functions** (66.89% branches; React Flow stage/presentational components are exercised mainly through Playwright).
 
 ## Project layout
 
@@ -143,7 +145,7 @@ tests/                    unit/, integration/, e2e/, fixtures/
 
 ## Known limitations
 
-- Upstream model latency is variable (60–360 s per lesson in live runs). The interface stays responsive by streaming progress and falls back to a written-only view if only the diagram fails.
-- Redis Marketplace provisioning on Vercel required an interactive browser terms acceptance, so the deployed site currently uses the Postgres `topic_hash` fallback for repeat topics; the Redis adapters are implemented and verified locally and activate as soon as Redis env vars are present.
+- Upstream model latency is variable (60–360 s per lesson in live runs). The interface stays responsive by streaming progress and falls back to a written-only view if only the diagram fails. API routes declare `maxDuration = 300`; a lesson that exceeds that on Vercel is cut off by the platform (retry later or configure a longer-running host).
+- Redis Marketplace provisioning on Vercel required an interactive browser terms acceptance, so the deployed site currently uses the Postgres `topic_hash` fallback for repeat topics (0.4 s verified). The Redis adapters are implemented and verified against a real Redis server locally and activate as soon as `UPSTASH_REDIS_REST_URL`/`UPSTASH_REDIS_REST_TOKEN` or `REDIS_URL` are present in the deployment environment.
 - Shared links are public read-only; there is no revoke UI yet.
 - No login, payments, or file upload in v1.
