@@ -201,7 +201,9 @@ test.describe("live scene generation UI", () => {
     await expect(page.getByTestId("stage-flow")).toHaveAttribute("data-phase", "hold");
     await expect(page.getByTestId("stage-visual")).toContainText("Queue · example");
     await expect(page.getByRole("heading", { level: 2, name: "Queue the job" })).toBeVisible();
-    await expect(page.getByRole("button", { name: /^Worker, Process\./ })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /Worker.*Processes one job at a time/i }),
+    ).toBeVisible();
 
     // The written answer streams below and finishes with saved follow-up suggestions.
     await expect(page.getByText("The API accepts a job and hands it to a worker.")).toBeVisible({

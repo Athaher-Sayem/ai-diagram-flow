@@ -12,7 +12,7 @@ async function openExample(
   name: "Redis caching" | "WebSocket" | "How an AI model answers",
 ) {
   await openHome(page);
-  await page.getByRole("button", { name: new RegExp(`Play the example: ${name}`, "i") }).click();
+  await page.getByRole("button", { name: new RegExp(`Play the example:[\\s\\S]*${name}`, "i") }).click();
   await expect(page.getByTestId("stage-flow")).toBeVisible();
   await expect(page.getByTestId("player-session")).toBeVisible();
   await page.waitForTimeout(250);
@@ -57,7 +57,7 @@ test.describe("theater player with hand-built scenes", () => {
 
     await openHome(page);
     await expect(page.getByRole("button", { name: /play the example/i })).toHaveCount(3);
-    await page.getByRole("button", { name: /play the example: redis caching/i }).click();
+    await page.getByRole("button", { name: /play the example:[\s\S]*redis caching/i }).click();
 
     const flow = page.getByTestId("stage-flow");
     await expect(flow).toBeVisible();
@@ -81,10 +81,10 @@ test.describe("theater player with hand-built scenes", () => {
     const activeNodes = page.locator(".scene-node-card.status-active");
     await expect(activeNodes).toHaveCount(2);
     await expect(
-      page.getByRole("button", { name: /^Redis, Cache\. Stores cached values with a TTL\./ }),
+      page.getByRole("button", { name: /Redis.*Stores cached values with a TTL/i }),
     ).toBeVisible();
     await expect(
-      page.getByRole("button", { name: /^Cache middleware, Middleware\. Checks Redis before the handler\./ }),
+      page.getByRole("button", { name: /Cache middleware.*Checks Redis before the handler/i }),
     ).toBeVisible();
 
     const visual = page.getByTestId("stage-visual");

@@ -12,6 +12,7 @@ export type SceneNodeData = {
   visual: NodeVisual;
   onSelect: (nodeId: string) => void;
   interactive: boolean;
+  reducedMotion: boolean;
 };
 
 export type SceneNodeFlow = Node<SceneNodeData, "sceneNode">;
@@ -20,10 +21,12 @@ export function SceneNodeCard({ data }: NodeProps<SceneNodeFlow>) {
   const payload = data as SceneNodeData | undefined;
   if (!payload) return null;
 
-  const { sceneNode, visual, onSelect, interactive } = payload;
+  const { sceneNode, visual, onSelect, interactive, reducedMotion } = payload;
   const { Icon, label: kindLabel } = NODE_KIND_META[sceneNode.kind];
   const pulseScale =
-    visual.pulse !== null ? 1 + 0.06 * Math.sin(Math.PI * Math.min(1, Math.max(0, visual.pulse))) : 1;
+    !reducedMotion && visual.pulse !== null
+      ? 1 + 0.06 * Math.sin(Math.PI * Math.min(1, Math.max(0, visual.pulse)))
+      : 1;
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === "Enter" || event.key === " ") {
@@ -41,9 +44,6 @@ export function SceneNodeCard({ data }: NodeProps<SceneNodeFlow>) {
       }}
       role="button"
       tabIndex={interactive ? 0 : -1}
-      aria-label={`${sceneNode.label}, ${kindLabel}. ${sceneNode.role}. ${
-        visual.failed ? "Failed in this step." : "Select to pause and explain."
-      }`}
       title={`${sceneNode.label} — ${sceneNode.role}`}
       onClick={(event) => {
         event.stopPropagation();
@@ -77,6 +77,9 @@ export function SceneNodeCard({ data }: NodeProps<SceneNodeFlow>) {
           <CircleAlert size={15} />
         </span>
       ) : null}
+      <span className="sr-only">
+        {`, ${kindLabel}. ${visual.failed ? "Failed in this step." : "Select to pause and explain."}`}
+      </span>
     </div>
   );
 }

@@ -9,6 +9,7 @@ import type { PositionedEdge } from "@/lib/scene/layout";
 export type SceneEdgeData = {
   edge: PositionedEdge;
   visual: EdgeVisual;
+  reducedMotion: boolean;
 };
 
 export type SceneEdgeFlow = Edge<SceneEdgeData, "sceneEdge">;
@@ -75,12 +76,18 @@ export function SceneFlowEdge({ id, data }: EdgeProps<SceneEdgeFlow>) {
   const payload = data as SceneEdgeData | undefined;
   if (!payload) return null;
 
-  const { edge, visual } = payload;
+  const { edge, visual, reducedMotion } = payload;
   if (!visual.visible || visual.status === "hidden") return null;
 
   const style = styleForEdge(visual);
   const packet = visual.activePacket;
-  const packetPoint = packet ? pointOnGeometry(edge.geometry, packet.progress) : null;
+  // With reduced motion the packet is shown as a still, labeled highlight at
+  // the edge's midpoint instead of travelling along the path.
+  const packetPoint = packet
+    ? reducedMotion
+      ? edge.labelPoint
+      : pointOnGeometry(edge.geometry, packet.progress)
+    : null;
   const markerId = `arrow-${id}`;
 
   const showFailure = visual.status === "failed" && !packet;
@@ -134,7 +141,7 @@ export function SceneFlowEdge({ id, data }: EdgeProps<SceneEdgeFlow>) {
       {packet && packetPoint ? (
         <EdgeLabelRenderer>
           <div
-            className={`scene-packet packet-${packet.type}`}
+            className={`scene-packet packet-${packet.type} ${reducedMotion ? "is-static" : ""}`}
             style={{
               transform: `translate(-50%, -50%) translate(${packetPoint.x}px, ${packetPoint.y}px)`,
             }}

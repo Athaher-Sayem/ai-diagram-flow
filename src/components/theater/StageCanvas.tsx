@@ -11,6 +11,7 @@ import "@xyflow/react/dist/style.css";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { usePrefersReducedMotion } from "@/lib/client/usePrefersReducedMotion";
 import {
   easeOutCubic,
   fitBoundsToViewport,
@@ -49,19 +50,21 @@ function roundViewport(viewport: Viewport): Viewport {
 function StageTitleOverlay({
   scene,
   visible,
+  reducedMotion,
 }: {
   scene: PositionedScene["scene"];
   visible: boolean;
+  reducedMotion: boolean;
 }) {
   return (
     <AnimatePresence>
       {visible ? (
         <motion.div
           className="stage-title-overlay"
-          initial={{ opacity: 0 }}
+          initial={reducedMotion ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.35, ease: "easeOut" }}
+          transition={{ duration: reducedMotion ? 0 : 0.35, ease: "easeOut" }}
         >
           <div className="stage-title-inner">
             <p className="eyebrow">Now playing · {scene.template}</p>
@@ -78,7 +81,13 @@ function StageTitleOverlay({
   );
 }
 
-function RecapOverlay({ scene }: { scene: PositionedScene["scene"] }) {
+function RecapOverlay({
+  scene,
+  reducedMotion,
+}: {
+  scene: PositionedScene["scene"];
+  reducedMotion: boolean;
+}) {
   const api = usePlayerApi();
   const firstStep = scene.steps[0];
   const lastStep = scene.steps[scene.steps.length - 1];
@@ -86,10 +95,10 @@ function RecapOverlay({ scene }: { scene: PositionedScene["scene"] }) {
   return (
     <motion.div
       className="recap-overlay"
-      initial={{ opacity: 0 }}
+      initial={reducedMotion ? false : { opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.35, ease: "easeOut" }}
+      transition={{ duration: reducedMotion ? 0 : 0.35, ease: "easeOut" }}
       role="status"
       aria-label="Scene recap"
     >
@@ -177,6 +186,7 @@ function StageFlowInner({ positioned }: { positioned: PositionedScene }) {
   const timings = usePlayerStore((store) => store.timings);
   const view = useMemo(() => computePlayerView(state, scene, timings), [state, scene, timings]);
   const reactFlow = useReactFlow();
+  const reducedMotion = usePrefersReducedMotion();
   const containerRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
 
@@ -237,9 +247,10 @@ function StageFlowInner({ positioned }: { positioned: PositionedScene }) {
     const to = camera.stepViewports[view.cursor] ?? camera.overview;
     const from =
       view.cursor === 0 ? camera.overview : (camera.stepViewports[view.cursor - 1] ?? camera.overview);
-    const progress = easeOutCubic(view.cameraProgress);
+    // Reduced motion: cut straight to the active area instead of panning/zooming.
+    const progress = reducedMotion ? 1 : easeOutCubic(view.cameraProgress);
     return roundViewport(interpolateViewport(from, to, progress));
-  }, [camera, view.finished, view.showTitle, view.cursor, view.cameraProgress]);
+  }, [camera, view.finished, view.showTitle, view.cursor, view.cameraProgress, reducedMotion]);
 
   useEffect(() => {
     if (!desiredViewport) return;
@@ -253,6 +264,14 @@ function StageFlowInner({ positioned }: { positioned: PositionedScene }) {
     for (const node of positioned.nodes) {
       const visual = view.nodes[node.id];
       if (!visual?.visible) continue;
+      const displayVisual = reducedMotion
+        ? {
+            ...visual,
+            opacity: visual.status === "entering" ? 1 : visual.opacity,
+            scale: 1,
+            pulse: null,
+          }
+        : visual;
       items.push({
         id: node.id,
         type: "sceneNode",
@@ -265,17 +284,18 @@ function StageFlowInner({ positioned }: { positioned: PositionedScene }) {
         connectable: false,
         focusable: false,
         zIndex: visual.failed ? 24 : visual.status === "active" ? 20 : visual.status === "entering" ? 12 : 2,
-        data: { sceneNode: node, visual, onSelect, interactive },
+        data: { sceneNode: node, visual: displayVisual, onSelect, interactive, reducedMotion },
       });
     }
     return items;
-  }, [positioned.nodes, view.nodes, onSelect, interactive]);
+  }, [positioned.nodes, view.nodes, onSelect, interactive, reducedMotion]);
 
   const flowEdges = useMemo<SceneEdgeFlow[]>(() => {
     const items: SceneEdgeFlow[] = [];
     for (const edge of positioned.edges) {
       const visual = view.edges[edge.id];
       if (!visual?.visible || visual.status === "hidden") continue;
+      const displayVisual = reducedMotion ? { ...visual, drawProgress: 1 } : visual;
       const zIndex =
         visual.status === "active"
           ? 34
@@ -289,14 +309,14 @@ function StageFlowInner({ positioned }: { positioned: PositionedScene }) {
         source: edge.from,
         target: edge.to,
         type: "sceneEdge",
-        data: { edge, visual },
+        data: { edge, visual: displayVisual, reducedMotion },
         selectable: false,
         focusable: false,
         zIndex,
       });
     }
     return items.sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0));
-  }, [positioned.edges, view.edges]);
+  }, [positioned.edges, view.edges, reducedMotion]);
 
   const currentTiming = view.cursor >= 0 ? timings[view.cursor] : undefined;
   const visualBlock = step?.visual;
@@ -312,6 +332,7 @@ function StageFlowInner({ positioned }: { positioned: PositionedScene }) {
       data-phase={view.phase}
       data-step={view.stepNumber}
       data-finished={view.finished ? "true" : "false"}
+      data-reduced-motion={reducedMotion ? "true" : "false"}
       data-testid="stage-flow"
     >
       <ReactFlow
@@ -339,9 +360,11 @@ function StageFlowInner({ positioned }: { positioned: PositionedScene }) {
         proOptions={{ hideAttribution: false }}
       />
 
-      <StageTitleOverlay scene={scene} visible={view.showTitle} />
+      <StageTitleOverlay scene={scene} visible={view.showTitle} reducedMotion={reducedMotion} />
 
-      <AnimatePresence>{view.finished ? <RecapOverlay scene={scene} /> : null}</AnimatePresence>
+      <AnimatePresence>
+        {view.finished ? <RecapOverlay scene={scene} reducedMotion={reducedMotion} /> : null}
+      </AnimatePresence>
 
       {visualBlock && visualProgress > 0 ? (
         <div
@@ -366,18 +389,6 @@ function StageFlowInner({ positioned }: { positioned: PositionedScene }) {
           />
         ) : null}
       </AnimatePresence>
-
-      {view.finished ? (
-        <div className="sr-only" role="status">
-          Scene complete. {scene.title}. {scene.steps.length} steps finished.
-        </div>
-      ) : null}
-
-      {view.phase === "hold" && step?.visual ? (
-        <div className="sr-only" aria-live="polite">
-          {step.title}. {step.narration} {step.why}
-        </div>
-      ) : null}
     </div>
   );
 }

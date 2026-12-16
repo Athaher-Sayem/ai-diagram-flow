@@ -60,6 +60,7 @@ export function TheaterApp({ examples }: { examples: ExampleLesson[] }) {
   const [generationError, setGenerationError] = useState<GenerationErrorState | null>(null);
   const [historyReturn, setHistoryReturn] = useState<AppMode>("empty");
   const [sceneRevision, setSceneRevision] = useState(0);
+  const [theaterMode, setTheaterMode] = useState(false);
 
   const [answerStreaming, setAnswerStreaming] = useState(false);
   const [answerError, setAnswerError] = useState<string | null>(null);
@@ -131,6 +132,7 @@ export function TheaterApp({ examples }: { examples: ExampleLesson[] }) {
     cancelActiveGeneration();
     cancelActiveFollowUp();
     resetAnswerState();
+    setTheaterMode(false);
     setMode("empty");
     setActiveLesson(null);
     setDraft("");
@@ -146,6 +148,7 @@ export function TheaterApp({ examples }: { examples: ExampleLesson[] }) {
     cancelActiveGeneration();
     cancelActiveFollowUp();
     resetAnswerState();
+    setTheaterMode(false);
     setGenerationError(null);
     setActiveLesson(example.lesson);
     setDraft(example.lesson.topic);
@@ -160,6 +163,7 @@ export function TheaterApp({ examples }: { examples: ExampleLesson[] }) {
     cancelActiveGeneration();
     cancelActiveFollowUp();
     resetAnswerState();
+    setTheaterMode(false);
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -425,6 +429,7 @@ export function TheaterApp({ examples }: { examples: ExampleLesson[] }) {
     cancelActiveGeneration();
     resetAnswerState();
     setGenerationError(null);
+    setTheaterMode(false);
     if (activeLesson) {
       setDraft(activeLesson.topic);
       setMode("playing");
@@ -616,6 +621,7 @@ export function TheaterApp({ examples }: { examples: ExampleLesson[] }) {
 
   function openHistory() {
     if (mode !== "history") setHistoryReturn(mode);
+    setTheaterMode(false);
     setMode("history");
   }
 
@@ -658,7 +664,7 @@ export function TheaterApp({ examples }: { examples: ExampleLesson[] }) {
   };
 
   return (
-    <div className="phase-one-app">
+    <div className={`phase-one-app ${theaterMode && mode === "playing" ? "theater-on" : ""}`}>
       <SiteHeader
         onHome={newLesson}
         onHistory={openHistory}
@@ -731,7 +737,13 @@ export function TheaterApp({ examples }: { examples: ExampleLesson[] }) {
             timings={timings}
           >
             <PlayerClock />
-            <PlayerSession lesson={activeLesson} onNewTopic={newLesson} answer={answerState} />
+            <PlayerSession
+              lesson={activeLesson}
+              onNewTopic={newLesson}
+              answer={answerState}
+              isTheater={theaterMode}
+              onToggleTheater={() => setTheaterMode((value) => !value)}
+            />
           </PlayerProvider>
         ) : null}
       </main>

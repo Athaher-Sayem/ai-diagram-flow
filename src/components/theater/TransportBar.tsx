@@ -82,6 +82,8 @@ export function TransportBar({ positioned, isTheater = false, onToggleTheater }:
             type="button"
             className="icon-btn icon-btn-bordered"
             aria-label="Previous step"
+            aria-keyshortcuts="ArrowLeft"
+            title="Previous step (Left arrow)"
             onClick={() => api.getState().prev()}
             disabled={cursor < 0 && !finished}
           >
@@ -91,6 +93,8 @@ export function TransportBar({ positioned, isTheater = false, onToggleTheater }:
             type="button"
             className="icon-btn icon-btn-primary"
             aria-label={finished ? "Replay lesson" : playing ? "Pause" : "Play"}
+            aria-keyshortcuts="Space"
+            title={finished ? "Replay lesson (Space)" : playing ? "Pause (Space)" : "Play (Space)"}
             onClick={() => api.getState().togglePlay()}
           >
             {finished ? (
@@ -105,6 +109,8 @@ export function TransportBar({ positioned, isTheater = false, onToggleTheater }:
             type="button"
             className="icon-btn icon-btn-bordered"
             aria-label="Next step"
+            aria-keyshortcuts="ArrowRight"
+            title="Next step (Right arrow)"
             onClick={() => api.getState().next()}
             disabled={finished}
           >
@@ -114,6 +120,7 @@ export function TransportBar({ positioned, isTheater = false, onToggleTheater }:
             type="button"
             className="icon-btn"
             aria-label="Restart from the title shot"
+            title="Restart from the title shot"
             onClick={() => api.getState().restart()}
           >
             <RotateCcw size={17} aria-hidden="true" />
@@ -174,6 +181,8 @@ export function TransportBar({ positioned, isTheater = false, onToggleTheater }:
             type="button"
             className="icon-btn"
             aria-label={isTheater ? "Exit theater fullscreen" : "Enter theater fullscreen"}
+            aria-keyshortcuts="F"
+            title={isTheater ? "Exit theater mode (Esc or F)" : "Theater mode (F)"}
             onClick={onToggleTheater}
             disabled={!onToggleTheater}
           >

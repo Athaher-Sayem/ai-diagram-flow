@@ -82,8 +82,8 @@ export function EmptyState({
                     className="example-card"
                     style={{ "--card-accent": example.accent } as CSSProperties}
                     onClick={() => onSelectExample(example.id)}
-                    aria-label={`Play the example: ${example.cardTitle}`}
                   >
+                    <span className="sr-only">Play the example: </span>
                     <span className="example-card-top">
                       <span className="example-index">{example.index}</span>
                       <span className="template-chip">

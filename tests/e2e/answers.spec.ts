@@ -155,7 +155,7 @@ async function pauseIfPlaying(page: Page) {
 
 async function openExample(page: Page, name: string) {
   await page.goto("/");
-  await page.getByRole("button", { name: new RegExp(`Play the example: ${name}`, "i") }).click();
+  await page.getByRole("button", { name: new RegExp(`Play the example:[\\s\\S]*${name}`, "i") }).click();
   await expect(page.getByTestId("stage-flow")).toBeVisible();
   await pauseIfPlaying(page);
 }

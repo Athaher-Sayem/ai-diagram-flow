@@ -26,7 +26,7 @@ export function SiteHeader({
           type="button"
           className="brand"
           onClick={onHome}
-          aria-label="Theater Mode — back to start"
+          title="Back to start"
         >
           <span className="brand-mark">
             <StageMark />

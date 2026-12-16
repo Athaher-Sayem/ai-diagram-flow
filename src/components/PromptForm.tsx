@@ -89,7 +89,8 @@ export function PromptForm({
           type="submit"
           className={`btn btn-primary prompt-go ${hero ? "prompt-go-hero" : ""}`}
           disabled={!canSubmit}
-          aria-label={hero ? "Generate an animated lesson" : "Generate lesson"}
+          aria-label={hero ? "Generate an animated lesson" : undefined}
+          title={hero ? undefined : "Generate lesson"}
         >
           {disabled ? (
             <LoaderCircle size={16} className="spinner" aria-hidden="true" />
