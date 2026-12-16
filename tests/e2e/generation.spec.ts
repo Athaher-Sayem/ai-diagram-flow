@@ -12,6 +12,61 @@ function sse(event: string, data: unknown): string {
   return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
+const TINY_PLAN = [
+  { id: "intro", heading: "Queue the job", stepIds: ["s1", "s2"] },
+  { id: "work", heading: "Check progress", stepIds: ["s3", "s4"] },
+  { id: "wrap-up", heading: "Retry safely", stepIds: ["s5", "s6"] },
+];
+
+const TINY_SECTIONS = [
+  {
+    id: "intro",
+    heading: "Queue the job",
+    stepIds: ["s1", "s2"],
+    body: "The API accepts a job and hands it to a worker.",
+  },
+  {
+    id: "work",
+    heading: "Check progress",
+    stepIds: ["s3", "s4"],
+    body: "The page polls the worker while the job runs.",
+  },
+  {
+    id: "wrap-up",
+    heading: "Retry safely",
+    stepIds: ["s5", "s6"],
+    body: "Failed jobs are retried safely and then finish.",
+  },
+];
+
+function answerChunks(lessonId: string, baseDelay = 30): Chunk[] {
+  return [
+    {
+      delay: baseDelay,
+      text: sse("progress", { stage: "answering", message: "Writing the written answer" }),
+    },
+    {
+      delay: baseDelay,
+      text: sse("answer-plan", { turnIndex: 0, sections: TINY_PLAN }),
+    },
+    ...TINY_SECTIONS.flatMap((section) => [
+      {
+        delay: baseDelay,
+        text: sse("answer-delta", { turnIndex: 0, sectionId: section.id, delta: section.body }),
+      },
+    ]),
+    {
+      delay: baseDelay,
+      text: sse("answer-done", {
+        turnIndex: 0,
+        followUps: ["What happens when a job fails?", "How does polling work?"],
+        sections: TINY_SECTIONS,
+      }),
+    },
+    { delay: 0, text: sse("done", { lessonId, saved: true, diagramFailed: false }) },
+  ];
+}
+
 function collectErrors(page: Page): string[] {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`));
@@ -119,7 +174,7 @@ test.describe("live scene generation UI", () => {
               positioned: TINY_POSITIONED,
             }),
           },
-          { delay: 0, text: sse("done", { lessonId, saved: false }) },
+          ...answerChunks(lessonId, 40),
         ],
       },
     ]);
@@ -147,6 +202,12 @@ test.describe("live scene generation UI", () => {
     await expect(page.getByTestId("stage-visual")).toContainText("Queue · example");
     await expect(page.getByRole("heading", { level: 2, name: "Queue the job" })).toBeVisible();
     await expect(page.getByRole("button", { name: /^Worker, Process\./ })).toBeVisible();
+
+    // The written answer streams below and finishes with saved follow-up suggestions.
+    await expect(page.getByText("The API accepts a job and hands it to a worker.")).toBeVisible({
+      timeout: 4000,
+    });
+    await expect(page.getByRole("button", { name: "What happens when a job fails?" })).toBeVisible();
 
     const compactPrompt = page.getByRole("textbox", { name: /topic or study material/i });
     await expect(compactPrompt).toHaveValue("How a tiny test queue works");
@@ -188,7 +249,7 @@ test.describe("live scene generation UI", () => {
         chunks: [
           { delay: 0, text: sse("meta", { lessonId, cached: false }) },
           { delay: 20, text: sse("scene-ready", { lessonId, scene: TINY_SCENE, positioned: TINY_POSITIONED }) },
-          { delay: 0, text: sse("done", { lessonId, saved: false }) },
+          ...answerChunks(lessonId, 10),
         ],
       },
     ]);

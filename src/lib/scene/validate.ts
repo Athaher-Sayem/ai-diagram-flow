@@ -165,6 +165,85 @@ export function validateSceneSemantics(scene: Scene): string[] {
   return issues;
 }
 
+function stableValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stableValue);
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, item]) => item !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return Object.fromEntries(entries.map(([key, item]) => [key, stableValue(item)]));
+  }
+  return value;
+}
+
+function sameContent(a: unknown, b: unknown): boolean {
+  return JSON.stringify(stableValue(a)) === JSON.stringify(stableValue(b));
+}
+
+/** Key-order-independent comparison for scenes. */
+export function sameSceneContent(a: Scene, b: Scene): boolean {
+  return sameContent(a, b);
+}
+
+/** Checks that `items` appear as an ordered subsequence of `superItems` under the same ids. */
+function checkPreservedSubsequence(
+  label: string,
+  baseItems: Array<{ id: string }>,
+  revisedItems: Array<{ id: string }>,
+  issues: string[],
+): void {
+  let searchFrom = 0;
+  for (const baseItem of baseItems) {
+    const foundIndex = revisedItems.findIndex(
+      (item, index) => index >= searchFrom && item.id === baseItem.id,
+    );
+    if (foundIndex === -1) {
+      issues.push(`Revision must keep existing ${label} "${baseItem.id}" in its original order.`);
+      continue;
+    }
+    searchFrom = foundIndex + 1;
+  }
+}
+
+/**
+ * Follow-up scenes may add steps, nodes and edges, but every existing item
+ * must stay exactly as it was (and in the same relative order). This keeps
+ * earlier written-answer links and the story's meaning intact.
+ */
+export function validateSceneContinuity(base: Scene, revised: Scene): string[] {
+  const issues: string[] = [];
+
+  checkPreservedSubsequence("node", base.nodes, revised.nodes, issues);
+  checkPreservedSubsequence("edge", base.edges, revised.edges, issues);
+  checkPreservedSubsequence("step", base.steps, revised.steps, issues);
+
+  const revisedNodes = new Map(revised.nodes.map((node) => [node.id, node]));
+  for (const node of base.nodes) {
+    const next = revisedNodes.get(node.id);
+    if (next && !sameContent(node, next)) {
+      issues.push(`Revision must not change existing node "${node.id}".`);
+    }
+  }
+
+  const revisedEdges = new Map(revised.edges.map((edge) => [edge.id, edge]));
+  for (const edge of base.edges) {
+    const next = revisedEdges.get(edge.id);
+    if (next && !sameContent(edge, next)) {
+      issues.push(`Revision must not change existing edge "${edge.id}".`);
+    }
+  }
+
+  const revisedSteps = new Map(revised.steps.map((step) => [step.id, step]));
+  for (const step of base.steps) {
+    const next = revisedSteps.get(step.id);
+    if (next && !sameContent(step, next)) {
+      issues.push(`Revision must not change existing step "${step.id}".`);
+    }
+  }
+
+  return issues;
+}
+
 export function validateScene(input: unknown): SceneValidationResult {
   const parsed = sceneSchema.safeParse(input);
   if (!parsed.success) {

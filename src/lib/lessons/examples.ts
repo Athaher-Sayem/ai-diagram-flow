@@ -4,6 +4,7 @@ import { layoutScene } from "@/lib/scene/layout";
 import { aiModelScene } from "@/lib/scene/storyboards/ai-model";
 import { redisLayoutOverride, redisScene } from "@/lib/scene/storyboards/redis";
 import { websocketScene } from "@/lib/scene/storyboards/websocket";
+import { EXAMPLE_TURNS } from "./exampleAnswers";
 import type { ExampleLesson } from "./types";
 
 let cachedExamples: Promise<ExampleLesson[]> | null = null;
@@ -27,8 +28,9 @@ async function buildExamples(): Promise<ExampleLesson[]> {
       id: `example-${topic.id}`,
       topic: topic.title,
       positioned: positioned[topic.id],
-      turns: [],
+      turns: structuredClone(EXAMPLE_TURNS[topic.id]),
       isExample: true,
+      saved: false,
       material: null,
     },
   }));

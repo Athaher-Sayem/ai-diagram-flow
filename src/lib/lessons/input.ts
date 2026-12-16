@@ -13,6 +13,33 @@ export const lessonRequestSchema = z
   })
   .strict();
 
+export const followUpRequestSchema = z
+  .object({
+    question: z
+      .string()
+      .trim()
+      .min(3, "Ask a follow-up question with at least 3 characters.")
+      .max(500, "Keep follow-up questions under 500 characters."),
+  })
+  .strict();
+
+export type ParsedFollowUpRequest =
+  | { ok: true; question: string }
+  | { ok: false; code: "invalid_input"; message: string };
+
+export function parseFollowUpRequest(body: unknown): ParsedFollowUpRequest {
+  const parsed = followUpRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      code: "invalid_input",
+      message:
+        parsed.error.issues[0]?.message ?? "Ask a follow-up question with at least 3 characters.",
+    };
+  }
+  return { ok: true, question: parsed.data.question };
+}
+
 export type ParsedLessonRequest =
   | { ok: true; input: LessonInput }
   | { ok: false; code: "invalid_input"; message: string };

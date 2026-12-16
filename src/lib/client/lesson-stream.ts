@@ -75,3 +75,19 @@ export async function postLessonStream(
     signal,
   });
 }
+
+export async function postFollowUpStream(
+  lessonId: string,
+  question: string,
+  signal: AbortSignal,
+): Promise<Response> {
+  return fetch(`/api/lessons/${encodeURIComponent(lessonId)}/follow-up`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+    },
+    body: JSON.stringify({ question }),
+    signal,
+  });
+}

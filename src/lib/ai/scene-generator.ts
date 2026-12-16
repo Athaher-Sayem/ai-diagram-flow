@@ -1,9 +1,15 @@
 import { layoutScene, type PositionedScene } from "@/lib/scene/layout";
 import type { Scene } from "@/lib/scene/schema";
-import { parseSceneJson, validateScene } from "@/lib/scene/validate";
+import {
+  parseSceneJson,
+  validateScene,
+  validateSceneContinuity,
+} from "@/lib/scene/validate";
 import {
   buildSceneRetryMessage,
+  buildSceneRevisionUserPrompt,
   buildSceneUserPrompt,
+  SCENE_REVISION_ADDENDUM,
   SCENE_SYSTEM_PROMPT,
   type LessonInput,
 } from "./prompts";
@@ -60,6 +66,10 @@ export type GenerateSceneOptions = {
   maxRetries?: number;
   timeoutMs?: number;
   retryDelayMs?: number;
+  /** "revise" updates an existing scene for a follow-up question. */
+  mode?: "create" | "revise";
+  baseScene?: Scene;
+  question?: string;
 };
 
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -111,19 +121,45 @@ export async function generateValidatedScene(
     maxRetries = 2,
     timeoutMs = DEFAULT_TIMEOUT_MS,
     retryDelayMs = DEFAULT_RETRY_DELAY_MS,
+    mode = "create",
+    baseScene,
+    question,
   } = options;
 
   if (signal?.aborted) {
     return { ok: false, reason: "aborted", message: "Generation was cancelled.", attempts: 0 };
   }
 
+  const revising = mode === "revise";
+  if (revising && (!baseScene || !question?.trim())) {
+    return {
+      ok: false,
+      reason: "validation",
+      message: "A follow-up scene revision needs the current scene and the question.",
+      errors: ["Missing base scene or follow-up question."],
+      attempts: 0,
+    };
+  }
+
   const totalAttempts = Math.max(1, Math.floor(maxRetries) + 1);
   const emit = (event: SceneProgressEvent) => onProgress?.(event);
+  const systemPrompt = revising
+    ? `${SCENE_SYSTEM_PROMPT}\n\n${SCENE_REVISION_ADDENDUM}`
+    : SCENE_SYSTEM_PROMPT;
 
-  emit({ stage: "planning", message: "Planning the explanation", attempt: 1 });
+  emit({
+    stage: "planning",
+    message: revising ? "Planning the update" : "Planning the explanation",
+    attempt: 1,
+  });
 
   const messages: LlmMessage[] = [
-    { role: "user", content: buildSceneUserPrompt(input) },
+    {
+      role: "user",
+      content: revising
+        ? buildSceneRevisionUserPrompt(input, baseScene!, question!.trim())
+        : buildSceneUserPrompt(input),
+    },
   ];
 
   let attempt = 0;
@@ -134,8 +170,12 @@ export async function generateValidatedScene(
       stage: "building",
       message:
         attempt === 1
-          ? "Building the scene"
-          : `Rebuilding with the checker's feedback (attempt ${attempt})`,
+          ? revising
+            ? "Updating the scene"
+            : "Building the scene"
+          : revising
+            ? `Rebuilding the update with the checker's feedback (attempt ${attempt})`
+            : `Rebuilding with the checker's feedback (attempt ${attempt})`,
       attempt,
     });
 
@@ -143,7 +183,7 @@ export async function generateValidatedScene(
     const requestSignal = createRequestSignal(signal, timeoutMs);
     try {
       raw = await provider.generateJson({
-        system: SCENE_SYSTEM_PROMPT,
+        system: systemPrompt,
         messages: messages.map((message) => ({ ...message })),
         sessionId,
         signal: requestSignal,
@@ -189,34 +229,50 @@ export async function generateValidatedScene(
     }
 
     const parsed = parseSceneJson(raw);
-    let errors: string[];
+    let errors: string[] = [];
+    let acceptedScene: Scene | null = null;
 
     if (!parsed.success) {
       errors = [parsed.error];
     } else {
       const validation = validateScene(parsed.value);
       if (validation.success) {
-        emit({ stage: "checking", message: "Scene passed validation", attempt });
-        emit({ stage: "laying-out", message: "Setting the stage", attempt });
-        try {
-          const positioned = await layoutScene(validation.scene);
-          return {
-            ok: true,
-            scene: validation.scene,
-            positioned,
-            attempts: attempt,
-          };
-        } catch {
-          return {
-            ok: false,
-            reason: "validation",
-            message: "The scene passed validation but could not be laid out.",
-            errors: ["Layout failed. Try simplifying the diagram connections."],
-            attempts: attempt,
-          };
+        const continuityErrors =
+          revising && baseScene ? validateSceneContinuity(baseScene, validation.scene) : [];
+        if (continuityErrors.length === 0) {
+          acceptedScene = validation.scene;
+        } else {
+          errors = continuityErrors;
         }
+      } else {
+        errors = validation.errors;
       }
-      errors = validation.errors;
+    }
+
+    if (acceptedScene) {
+      emit({
+        stage: "checking",
+        message: revising ? "Updated scene passed validation" : "Scene passed validation",
+        attempt,
+      });
+      emit({ stage: "laying-out", message: "Setting the stage", attempt });
+      try {
+        const positioned = await layoutScene(acceptedScene);
+        return {
+          ok: true,
+          scene: acceptedScene,
+          positioned,
+          attempts: attempt,
+        };
+      } catch {
+        return {
+          ok: false,
+          reason: "validation",
+          message: "The scene passed validation but could not be laid out.",
+          errors: ["Layout failed. Try simplifying the diagram connections."],
+          attempts: attempt,
+        };
+      }
     }
 
     const issueSummary = `${errors.length} issue${errors.length === 1 ? "" : "s"}`;

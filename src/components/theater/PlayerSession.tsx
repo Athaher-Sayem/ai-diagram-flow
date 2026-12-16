@@ -1,17 +1,22 @@
 "use client";
 
-import { BookOpen, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useMemo } from "react";
+import {
+  WrittenAnswerPanel,
+  type AnswerViewState,
+} from "@/components/answer/WrittenAnswerPanel";
 import { computePlayerView } from "@/lib/player/engine";
 import type { ClientLesson } from "@/lib/lessons/types";
 import { InspectorPanel } from "./InspectorPanel";
-import { usePlayerStore } from "./PlayerProvider";
+import { usePlayerApi, usePlayerStore } from "./PlayerProvider";
 import { StageCanvas } from "./StageCanvas";
 import { TransportBar } from "./TransportBar";
 
 type PlayerSessionProps = {
   lesson: ClientLesson;
   onNewTopic: () => void;
+  answer: AnswerViewState;
   isTheater?: boolean;
   onToggleTheater?: () => void;
 };
@@ -19,9 +24,11 @@ type PlayerSessionProps = {
 export function PlayerSession({
   lesson,
   onNewTopic,
+  answer,
   isTheater = false,
   onToggleTheater,
 }: PlayerSessionProps) {
+  const api = usePlayerApi();
   const positioned = lesson.positioned;
   const scene = positioned.scene;
   const state = usePlayerStore((store) => store.state);
@@ -39,6 +46,12 @@ export function PlayerSession({
     `${scene.steps.length} steps`,
     lesson.isExample ? "Hand-built example" : "AI lesson",
   ].join(" · ");
+  const activeStepId =
+    view.cursor >= 0 ? (scene.steps[view.cursor]?.id ?? null) : null;
+
+  function jumpToStep(stepIndex: number) {
+    api.getState().scrubTo(stepIndex);
+  }
 
   return (
     <div data-testid="player-session">
@@ -93,35 +106,19 @@ export function PlayerSession({
         />
       </div>
 
-      <section id="written-answer" className="answer-section" aria-labelledby="answer-title">
-        <div className="panel answer-panel">
-          <div className="answer-head">
-            <div className="answer-head-title">
-              <span className="answer-icon" aria-hidden="true">
-                <BookOpen size={17} />
-              </span>
-              <div>
-                <p className="eyebrow">Written answer</p>
-                <h2
-                  id="answer-title"
-                  style={{ marginTop: 3, fontSize: 18, letterSpacing: "-0.02em" }}
-                >
-                  {lesson.topic}
-                </h2>
-              </div>
-            </div>
-            <span className="template-chip">
-              {scene.template} · {scene.steps.length}-step scene
-            </span>
-          </div>
-          <div className="answer-body" style={{ display: "block" }}>
-            <p className="answer-p" style={{ marginTop: 0 }}>
-              The animated scene is playing above. The full written answer streams into this area
-              once the answer pipeline is connected.
-            </p>
-          </div>
-        </div>
-      </section>
+      <WrittenAnswerPanel
+        lesson={{
+          id: lesson.id,
+          topic: lesson.topic,
+          turns: lesson.turns,
+          isExample: lesson.isExample ?? false,
+          saved: lesson.saved ?? false,
+        }}
+        scene={scene}
+        activeStepId={activeStepId}
+        answer={answer}
+        onJumpToStep={jumpToStep}
+      />
     </div>
   );
 }
