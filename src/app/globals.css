@@ -4070,3 +4070,62 @@ button.brand {
     display: none;
   }
 }
+
+/* ---------- Phase 6: history, share links, shared page ---------- */
+
+a.brand {
+  color: inherit;
+  text-decoration: none;
+}
+
+.shared-app .header-row {
+  justify-content: space-between;
+}
+
+.shared-app .header-row .template-chip {
+  margin-left: auto;
+}
+
+.workspace-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+a.btn {
+  text-decoration: none;
+}
+
+.share-status {
+  flex: 1 1 100%;
+  max-width: 520px;
+  text-align: right;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.share-status code {
+  color: var(--request);
+  font-family: var(--font-mono-stack);
+  font-size: 11px;
+}
+
+.share-status.is-error {
+  color: var(--error);
+}
+
+@media (max-width: 640px) {
+  .shared-app .header-row {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .shared-app .header-row .template-chip {
+    margin-left: 0;
+  }
+
+  .share-status {
+    text-align: left;
+  }
+}

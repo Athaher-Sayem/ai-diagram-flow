@@ -1,7 +1,8 @@
 "use client";
 
-import { Minimize2, Plus } from "lucide-react";
-import { useEffect, useMemo, useRef } from "react";
+import { Minimize2, Plus, Share2 } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   WrittenAnswerPanel,
   type AnswerViewState,
@@ -20,7 +21,15 @@ type PlayerSessionProps = {
   answer: AnswerViewState;
   isTheater?: boolean;
   onToggleTheater?: () => void;
+  /** Shared-link view: hides follow-ups and mutations. */
+  readOnly?: boolean;
 };
+
+type ShareState =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "copied"; url: string }
+  | { status: "error"; message: string };
 
 export function PlayerSession({
   lesson,
@@ -28,6 +37,7 @@ export function PlayerSession({
   answer,
   isTheater = false,
   onToggleTheater,
+  readOnly = false,
 }: PlayerSessionProps) {
   const api = usePlayerApi();
   const positioned = lesson.positioned;
@@ -38,6 +48,35 @@ export function PlayerSession({
   const sessionRef = useRef<HTMLDivElement>(null);
   const exitButtonRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const [shareState, setShareState] = useState<ShareState>({ status: "idle" });
+
+  async function shareLesson() {
+    if (shareState.status === "loading") return;
+    setShareState({ status: "loading" });
+    try {
+      const response = await fetch(`/api/lessons/${encodeURIComponent(lesson.id)}/share`, {
+        method: "POST",
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { path?: string; error?: { message?: string } }
+        | null;
+      if (!response.ok || !data?.path) {
+        throw new Error(data?.error?.message ?? "Could not create a share link right now.");
+      }
+      const url = `${window.location.origin}${data.path}`;
+      try {
+        await navigator.clipboard?.writeText(url);
+      } catch {
+        // Clipboard permission can be denied; the URL stays visible to copy.
+      }
+      setShareState({ status: "copied", url });
+    } catch (error) {
+      setShareState({
+        status: "error",
+        message: error instanceof Error ? error.message : "Could not create a share link right now.",
+      });
+    }
+  }
 
   // Focus management for theater mode: move focus into the dialog when it
   // opens and give it back to the control that opened it when it closes.
@@ -63,8 +102,11 @@ export function PlayerSession({
   const meta = [
     scene.template,
     `${scene.steps.length} steps`,
-    lesson.isExample ? "Hand-built example" : "AI lesson",
-  ].join(" · ");
+    readOnly ? "Shared lesson" : lesson.isExample ? "Hand-built example" : "AI lesson",
+    !readOnly && lesson.cached ? "From cache" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const activeStepId =
     view.cursor >= 0 ? (scene.steps[view.cursor]?.id ?? null) : null;
 
@@ -247,10 +289,43 @@ export function PlayerSession({
             <p className="workspace-topic-meta">{meta}</p>
           </div>
           <div className="workspace-actions">
-            <button type="button" className="btn btn-outline" onClick={onNewTopic}>
-              <Plus size={16} aria-hidden="true" />
-              New topic
-            </button>
+            {!readOnly && lesson.saved ? (
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={shareLesson}
+                disabled={shareState.status === "loading"}
+                title="Create a public read-only link to this lesson"
+              >
+                <Share2 size={16} aria-hidden="true" />
+                {shareState.status === "copied"
+                  ? "Link copied"
+                  : shareState.status === "loading"
+                    ? "Sharing…"
+                    : "Share"}
+              </button>
+            ) : null}
+            {readOnly ? (
+              <Link className="btn btn-outline" href="/">
+                <Plus size={16} aria-hidden="true" />
+                New topic
+              </Link>
+            ) : (
+              <button type="button" className="btn btn-outline" onClick={onNewTopic}>
+                <Plus size={16} aria-hidden="true" />
+                New topic
+              </button>
+            )}
+            {shareState.status === "copied" ? (
+              <span className="share-status" role="status">
+                Share link ready: <code>{shareState.url}</code>
+              </span>
+            ) : null}
+            {shareState.status === "error" ? (
+              <span className="share-status is-error" role="alert">
+                {shareState.message}
+              </span>
+            ) : null}
           </div>
         </div>
       </div>
@@ -301,6 +376,7 @@ export function PlayerSession({
         activeStepId={activeStepId}
         answer={answer}
         onJumpToStep={jumpToStep}
+        allowFollowUps={!readOnly}
       />
     </div>
   );

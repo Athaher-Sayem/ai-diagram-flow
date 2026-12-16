@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { POST } from "@/app/api/lessons/[id]/follow-up/route";
 import { buildAnswerPlan } from "@/lib/answers/plan";
+import { MemoryKeyValueStore, setKeyValueStore } from "@/lib/cache";
 import { createSseParser } from "@/lib/http/sse";
 import {
   getLessonRepository,
@@ -12,6 +13,7 @@ import {
   type StoredLesson,
 } from "@/lib/lessons/store";
 import type { LessonTurn } from "@/lib/lessons/types";
+import { readCookie, VISITOR_COOKIE } from "@/lib/lessons/visitor";
 import { layoutScene, type PositionedScene } from "@/lib/scene/layout";
 import type { Scene } from "@/lib/scene/schema";
 import { redisScene } from "@/lib/scene/storyboards/redis";
@@ -182,6 +184,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   setLessonRepository(new MemoryLessonRepository());
+  setKeyValueStore(new MemoryKeyValueStore());
 });
 
 afterEach(() => {
@@ -348,7 +351,13 @@ describe("POST /api/lessons/:id/follow-up", () => {
     expect((done.sections as Array<{ id: string }>)[0].id).toBe("connection");
     expect(events[events.length - 1].data).toMatchObject({ lessonId: derivedId, saved: true });
 
+    const visitorId = readCookie(response.headers.get("set-cookie"), VISITOR_COOKIE);
+    expect(visitorId).toMatch(/^[0-9a-f-]{36}$/);
     const saved = await getLessonRepository().get(derivedId);
+    expect(saved?.ownerId).toBe(visitorId);
+    expect((await getLessonRepository().listByOwner(visitorId!, 5)).map((e) => e.id)).toEqual([
+      derivedId,
+    ]);
     expect(saved?.turns).toHaveLength(2);
     expect(saved?.turns[0].question).toBeNull();
     expect(saved?.turns[0].sections.length).toBe(6);

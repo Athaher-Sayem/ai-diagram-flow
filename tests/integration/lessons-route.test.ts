@@ -3,7 +3,11 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { POST } from "@/app/api/lessons/route";
+import { MemoryKeyValueStore, setKeyValueStore } from "@/lib/cache";
+import { readCachedLesson } from "@/lib/cache/lesson-cache";
 import { createSseParser } from "@/lib/http/sse";
+import { computeTopicHash } from "@/lib/lessons/topic-hash";
+import { readCookie, VISITOR_COOKIE } from "@/lib/lessons/visitor";
 import {
   getLessonRepository,
   MemoryLessonRepository,
@@ -131,6 +135,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   setLessonRepository(new MemoryLessonRepository());
+  setKeyValueStore(new MemoryKeyValueStore());
 });
 
 afterEach(() => {
@@ -254,6 +259,59 @@ describe("POST /api/lessons", () => {
     ]);
     expect(saved?.turns[0].followUps).toHaveLength(3);
     expect(saved?.scene.title).toBe(validScene.title);
+
+    // The visitor cookie is set, the lesson is owned by that visitor, and the
+    // finished content is stored in the topic cache for repeats.
+    const visitorId = readCookie(response.headers.get("set-cookie"), VISITOR_COOKIE);
+    expect(visitorId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(saved?.ownerId).toBe(visitorId);
+    const hash = computeTopicHash({ topic: "How a tiny job queue works" });
+    expect(saved?.topicHash).toBe(hash);
+    const cached = await readCachedLesson(hash);
+    expect(cached?.scene.title).toBe(validScene.title);
+    expect(cached?.turns).toHaveLength(1);
+    expect(cached?.turns[0].sections[0].id).toBe("accept");
+  });
+
+  it("serves a second identical request from cache without another AI call", async () => {
+    replies = [
+      { kind: "json", content: JSON.stringify(validScene) },
+      { kind: "sse", chunks: [ANSWER_TEXT] },
+    ];
+
+    const first = await POST(makeRequest({ input: "How a tiny job queue works" }));
+    const firstEvents = (await readSse(first)).events;
+    expect(requests).toHaveLength(2);
+    const visitorId = readCookie(first.headers.get("set-cookie"), VISITOR_COOKIE)!;
+    const firstId = String(firstEvents[0].data.lessonId);
+
+    const second = await POST(
+      new Request("http://localhost/api/lessons", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `${VISITOR_COOKIE}=${visitorId}`,
+          "x-forwarded-for": "203.0.113.31",
+        },
+        body: JSON.stringify({ input: "how a tiny job queue works" }),
+      }),
+    );
+    const secondEvents = (await readSse(second)).events;
+    // No additional upstream calls: the scene and answer came from the cache.
+    expect(requests).toHaveLength(2);
+    expect(secondEvents.map((item) => item.event)).toEqual([
+      "meta",
+      "scene-ready",
+      "answer-plan",
+      "answer-done",
+      "done",
+    ]);
+    expect(secondEvents[0].data.cached).toBe(true);
+    expect(secondEvents[4].data).toMatchObject({ saved: true, cached: true });
+    const secondId = String(secondEvents[0].data.lessonId);
+    expect(secondId).not.toBe(firstId);
+    const history = await getLessonRepository().listByOwner(visitorId, 10);
+    expect(history).toHaveLength(2);
   });
 
   it("repairs an invalid scene with a second call, then writes the answer", async () => {

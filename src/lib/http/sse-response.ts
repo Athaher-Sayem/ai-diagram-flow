@@ -2,12 +2,20 @@ import { encodeSseEvent } from "./sse";
 
 export type SseEmit = (event: string, data: unknown) => void;
 
+export type SseResponseOptions = {
+  /** Extra response headers, e.g. Set-Cookie for the anonymous visitor id. */
+  headers?: Record<string, string>;
+};
+
 /**
  * Creates a one-way Server-Sent Events response. `run` emits named events and
  * resolves when finished; the stream closes afterward. A closed client simply
  * makes later emits a no-op.
  */
-export function createSseResponse(run: (emit: SseEmit) => Promise<void>): Response {
+export function createSseResponse(
+  run: (emit: SseEmit) => Promise<void>,
+  options: SseResponseOptions = {},
+): Response {
   const encoder = new TextEncoder();
   let closed = false;
 
@@ -57,6 +65,7 @@ export function createSseResponse(run: (emit: SseEmit) => Promise<void>): Respon
       "Cache-Control": "no-cache, no-transform",
       Connection: "keep-alive",
       "X-Accel-Buffering": "no",
+      ...options.headers,
     },
   });
 }

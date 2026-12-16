@@ -1,3 +1,5 @@
+import { getSql } from "@/lib/db/postgres";
+import { PostgresLessonRepository } from "@/lib/db/postgres-repository";
 import type { PositionedScene } from "@/lib/scene/layout";
 import type { Scene } from "@/lib/scene/schema";
 import type { LessonTurn } from "./types";
@@ -5,6 +7,8 @@ import type { LessonTurn } from "./types";
 export type StoredLesson = {
   id: string;
   topic: string;
+  /** Normalized-input hash used to serve repeated topics without an AI call. */
+  topicHash?: string | null;
   material: string | null;
   scene: Scene;
   positioned: PositionedScene;
@@ -25,15 +29,42 @@ export type LessonUpdatePatch = {
   sessionId?: string;
 };
 
+export type LessonSummary = {
+  id: string;
+  topic: string;
+  title: string;
+  template: string;
+  stepCount: number;
+  updatedAt: string;
+  shareId: string | null;
+};
+
 export interface LessonRepository {
   insert(lesson: StoredLesson): Promise<void>;
   get(id: string): Promise<StoredLesson | null>;
   update(id: string, patch: LessonUpdatePatch): Promise<StoredLesson | null>;
+  listByOwner(ownerId: string, limit: number): Promise<LessonSummary[]>;
+  findByTopicHash(topicHash: string): Promise<StoredLesson | null>;
+  findByShareId(shareId: string): Promise<StoredLesson | null>;
+  /** Sets a share id if the lesson has none yet; returns the effective share id. */
+  setShareId(id: string, shareId: string): Promise<string | null>;
+}
+
+function summarize(lesson: StoredLesson): LessonSummary {
+  return {
+    id: lesson.id,
+    topic: lesson.topic,
+    title: lesson.scene.title,
+    template: lesson.scene.template,
+    stepCount: lesson.scene.steps.length,
+    updatedAt: lesson.updatedAt,
+    shareId: lesson.shareId ?? null,
+  };
 }
 
 /**
- * In-memory repository used for local development and tests. Production can
- * swap in a database-backed repository behind the same interface.
+ * In-memory repository used for tests and local runs without DATABASE_URL.
+ * Production swaps in PostgresLessonRepository behind the same interface.
  */
 export class MemoryLessonRepository implements LessonRepository {
   private readonly lessons = new Map<string, StoredLesson>();
@@ -41,6 +72,11 @@ export class MemoryLessonRepository implements LessonRepository {
   async insert(lesson: StoredLesson): Promise<void> {
     if (this.lessons.has(lesson.id)) {
       throw new Error(`Lesson "${lesson.id}" already exists.`);
+    }
+    for (const existing of this.lessons.values()) {
+      if (lesson.shareId && existing.shareId === lesson.shareId) {
+        throw new Error("Share id already exists.");
+      }
     }
     this.lessons.set(lesson.id, structuredClone(lesson));
   }
@@ -64,22 +100,66 @@ export class MemoryLessonRepository implements LessonRepository {
     this.lessons.set(id, updated);
     return structuredClone(updated);
   }
+
+  async listByOwner(ownerId: string, limit: number): Promise<LessonSummary[]> {
+    const safeLimit = Math.max(1, Math.trunc(limit));
+    return Array.from(this.lessons.values())
+      .filter((lesson) => lesson.ownerId === ownerId)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, safeLimit)
+      .map(summarize);
+  }
+
+  async findByTopicHash(topicHash: string): Promise<StoredLesson | null> {
+    let best: StoredLesson | null = null;
+    for (const lesson of this.lessons.values()) {
+      if (lesson.topicHash !== topicHash) continue;
+      if (!best || lesson.updatedAt.localeCompare(best.updatedAt) > 0) best = lesson;
+    }
+    return best ? structuredClone(best) : null;
+  }
+
+  async findByShareId(shareId: string): Promise<StoredLesson | null> {
+    for (const lesson of this.lessons.values()) {
+      if (lesson.shareId === shareId) return structuredClone(lesson);
+    }
+    return null;
+  }
+
+  async setShareId(id: string, shareId: string): Promise<string | null> {
+    const existing = this.lessons.get(id);
+    if (!existing) return null;
+    if (existing.shareId) return existing.shareId;
+    for (const other of this.lessons.values()) {
+      if (other.id !== id && other.shareId === shareId) {
+        throw new Error("Share id already exists.");
+      }
+    }
+    const updated: StoredLesson = { ...existing, shareId };
+    this.lessons.set(id, updated);
+    return shareId;
+  }
 }
 
 type StoreGlobal = typeof globalThis & {
   __theaterLessonRepository?: LessonRepository;
 };
 
-/** Process-wide repository singleton. In-memory until a database is configured. */
+function createDefaultRepository(): LessonRepository {
+  const sql = getSql();
+  return sql ? new PostgresLessonRepository(sql) : new MemoryLessonRepository();
+}
+
+/** Process-wide repository singleton: Postgres when DATABASE_URL is set, else memory. */
 export function getLessonRepository(): LessonRepository {
   const globalStore = globalThis as StoreGlobal;
   if (!globalStore.__theaterLessonRepository) {
-    globalStore.__theaterLessonRepository = new MemoryLessonRepository();
+    globalStore.__theaterLessonRepository = createDefaultRepository();
   }
   return globalStore.__theaterLessonRepository;
 }
 
-/** Used by tests (and later by the deployment wiring) to replace the repository. */
+/** Used by tests to replace the repository with an isolated in-memory instance. */
 export function setLessonRepository(repository: LessonRepository): void {
   (globalThis as StoreGlobal).__theaterLessonRepository = repository;
 }

@@ -5,7 +5,7 @@ import type { AnswerViewState } from "@/components/answer/WrittenAnswerPanel";
 import { EmptyState } from "@/components/EmptyState";
 import { GeneratingView } from "@/components/GeneratingView";
 import { GenerationErrorView } from "@/components/GenerationErrorView";
-import { HistoryPanel } from "@/components/HistoryPanel";
+import { HistoryPanel, type HistoryEntry } from "@/components/HistoryPanel";
 import { PromptForm } from "@/components/PromptForm";
 import { SiteHeader } from "@/components/SiteHeader";
 import { FailedDiagramSession } from "@/components/theater/FailedDiagramSession";
@@ -29,6 +29,7 @@ import {
   removeIncompleteTurn,
   startPendingTurn,
 } from "@/lib/client/turn-stream";
+import { formatRelativeTime } from "@/lib/client/time";
 import type { ExampleId } from "@/lib/exampleTopics";
 import type { ClientLesson, ExampleLesson, LessonTurn } from "@/lib/lessons/types";
 import { buildTimeline } from "@/lib/player/timeline";
@@ -50,6 +51,27 @@ type FallbackLesson = {
   isExample?: boolean;
 };
 
+type HistoryApiEntry = {
+  id: string;
+  topic: string;
+  title: string;
+  template: string;
+  stepCount: number;
+  updatedAt: string;
+  shareId: string | null;
+};
+
+function toHistoryEntry(entry: HistoryApiEntry): HistoryEntry {
+  return {
+    id: entry.id,
+    topic: entry.topic,
+    template: entry.template,
+    stepCount: entry.stepCount,
+    when: formatRelativeTime(entry.updatedAt),
+    summary: entry.title,
+  };
+}
+
 export function TheaterApp({ examples }: { examples: ExampleLesson[] }) {
   const [mode, setMode] = useState<AppMode>("empty");
   const [draft, setDraft] = useState("");
@@ -59,6 +81,10 @@ export function TheaterApp({ examples }: { examples: ExampleLesson[] }) {
   const [stages, setStages] = useState<GenerationStage[]>(() => createGenerationStages());
   const [generationError, setGenerationError] = useState<GenerationErrorState | null>(null);
   const [historyReturn, setHistoryReturn] = useState<AppMode>("empty");
+  const [historyEntries, setHistoryEntries] = useState<HistoryEntry[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyVersion, setHistoryVersion] = useState(0);
   const [sceneRevision, setSceneRevision] = useState(0);
   const [theaterMode, setTheaterMode] = useState(false);
 
@@ -90,6 +116,33 @@ export function TheaterApp({ examples }: { examples: ExampleLesson[] }) {
       followUpAbortRef.current?.abort();
     };
   }, []);
+
+  // Load the visitor's saved lessons on mount and after a lesson is saved.
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const response = await fetch("/api/history", { cache: "no-store" });
+        const data = (await response.json().catch(() => null)) as
+          | { entries?: HistoryApiEntry[]; error?: { message?: string } }
+          | null;
+        if (!active) return;
+        if (!response.ok) {
+          setHistoryError(data?.error?.message ?? "Could not load your history right now.");
+          return;
+        }
+        setHistoryError(null);
+        setHistoryEntries((data?.entries ?? []).map(toHistoryEntry));
+      } catch {
+        if (active) setHistoryError("Could not load your history right now.");
+      } finally {
+        if (active) setHistoryLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [historyVersion]);
 
   // Entering the theater, the generating view, history or an error view from
   // lower on the page should bring the header back into view. Follow-up scene
@@ -182,6 +235,7 @@ export function TheaterApp({ examples }: { examples: ExampleLesson[] }) {
     let answerCompleted = false;
     let answerFailed = false;
     let lessonIdFromMeta: string | null = null;
+    let cachedFromMeta = false;
 
     void (async () => {
       try {
@@ -192,6 +246,7 @@ export function TheaterApp({ examples }: { examples: ExampleLesson[] }) {
           switch (event.event) {
             case "meta":
               lessonIdFromMeta = event.data.lessonId;
+              cachedFromMeta = Boolean(event.data.cached);
               break;
 
             case "progress":
@@ -209,7 +264,7 @@ export function TheaterApp({ examples }: { examples: ExampleLesson[] }) {
                 turns: [],
                 isExample: false,
                 saved: false,
-                cached: false,
+                cached: cachedFromMeta,
               };
               setGenerationError(null);
               setFallbackLesson(null);
@@ -362,18 +417,16 @@ export function TheaterApp({ examples }: { examples: ExampleLesson[] }) {
               }
               break;
 
-            case "done":
+            case "done": {
+              const wasSaved = Boolean(event.data.saved) && !event.data.diagramFailed;
               if (target === "lesson") {
                 setActiveLesson((previous) =>
-                  previous
-                    ? {
-                        ...previous,
-                        saved: Boolean(event.data.saved) && !event.data.diagramFailed,
-                      }
-                    : previous,
+                  previous ? { ...previous, saved: wasSaved } : previous,
                 );
               }
+              if (wasSaved) setHistoryVersion((version) => version + 1);
               break;
+            }
 
             default:
               break;
@@ -566,21 +619,24 @@ export function TheaterApp({ examples }: { examples: ExampleLesson[] }) {
               );
               break;
 
-            case "done":
+            case "done": {
               // On failure the stored/example lesson was not changed; keep its id so a retry works.
               if (failed || !completed) break;
+              const wasSaved = Boolean(event.data.saved) && !event.data.diagramFailed;
               setActiveLesson((previous) =>
                 previous
                   ? {
                       ...previous,
                       id: targetLessonId,
-                      saved: Boolean(event.data.saved) && !event.data.diagramFailed,
+                      saved: wasSaved,
                       isExample:
                         targetLessonId === lessonIdAtStart ? previous.isExample : false,
                     }
                   : previous,
               );
+              if (wasSaved) setHistoryVersion((version) => version + 1);
               break;
+            }
 
             default:
               break;
@@ -622,7 +678,37 @@ export function TheaterApp({ examples }: { examples: ExampleLesson[] }) {
   function openHistory() {
     if (mode !== "history") setHistoryReturn(mode);
     setTheaterMode(false);
+    setHistoryLoading(true);
+    setHistoryVersion((version) => version + 1);
     setMode("history");
+  }
+
+  async function openHistoryEntry(id: string) {
+    try {
+      const response = await fetch(`/api/lessons/${encodeURIComponent(id)}`, {
+        cache: "no-store",
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { lesson?: ClientLesson; error?: { message?: string } }
+        | null;
+      if (!response.ok || !data?.lesson) {
+        throw new Error(data?.error?.message ?? "Could not open that lesson right now.");
+      }
+      cancelActiveGeneration();
+      cancelActiveFollowUp();
+      resetAnswerState();
+      setTheaterMode(false);
+      setGenerationError(null);
+      setHistoryError(null);
+      setActiveLesson({ ...data.lesson, isExample: false, saved: true });
+      setDraft(data.lesson.topic);
+      setSceneRevision((value) => value + 1);
+      setMode("playing");
+    } catch (error) {
+      setHistoryError(
+        error instanceof Error ? error.message : "Could not open that lesson right now.",
+      );
+    }
   }
 
   function closeHistory() {
@@ -669,7 +755,7 @@ export function TheaterApp({ examples }: { examples: ExampleLesson[] }) {
         onHome={newLesson}
         onHistory={openHistory}
         historyActive={mode === "history"}
-        historyCount={0}
+        historyCount={historyEntries.length}
       >
         {showCompactPrompt ? (
           <PromptForm
@@ -695,8 +781,10 @@ export function TheaterApp({ examples }: { examples: ExampleLesson[] }) {
 
         {mode === "history" ? (
           <HistoryPanel
-            entries={[]}
-            onSelect={() => setMode("empty")}
+            entries={historyEntries}
+            loading={historyLoading}
+            error={historyError}
+            onSelect={openHistoryEntry}
             onClose={closeHistory}
             onNew={newLesson}
           />

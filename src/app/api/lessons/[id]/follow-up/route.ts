@@ -4,12 +4,14 @@ import { generateAnswer } from "@/lib/ai/answer-generator";
 import { LlmProviderError } from "@/lib/ai/provider";
 import { generateValidatedScene } from "@/lib/ai/scene-generator";
 import { buildAnswerPlan } from "@/lib/answers/plan";
+import { checkScopeRateLimit, rateLimitResponse } from "@/lib/http/rate-limit";
 import { createSseResponse } from "@/lib/http/sse-response";
 import type { LessonEventMap, LessonEventName } from "@/lib/lessons/events";
 import { getExampleLessonById } from "@/lib/lessons/examples";
 import { parseFollowUpRequest } from "@/lib/lessons/input";
 import { getLessonRepository, type StoredLesson } from "@/lib/lessons/store";
 import type { LessonTurn } from "@/lib/lessons/types";
+import { resolveVisitor, visitorCookieHeader } from "@/lib/lessons/visitor";
 import { sameSceneContent } from "@/lib/scene/validate";
 
 export const runtime = "nodejs";
@@ -34,24 +36,29 @@ function transientCode(code: string | undefined): boolean {
  */
 export async function POST(request: Request, context: RouteContext): Promise<Response> {
   const { id } = await context.params;
+  const visitor = resolveVisitor(request);
+  const cookie = visitorCookieHeader(request, visitor.visitorId);
+  const jsonError = (status: number, error: { code: string; message: string }) =>
+    Response.json(
+      { error },
+      { status, headers: { "Set-Cookie": cookie, "Cache-Control": "no-store" } },
+    );
 
   let body: unknown;
   try {
     body = await request.json();
   } catch {
-    return Response.json(
-      { error: { code: "invalid_json", message: "Send a JSON body with a question field." } },
-      { status: 400 },
-    );
+    return jsonError(400, {
+      code: "invalid_json",
+      message: "Send a JSON body with a question field.",
+    });
   }
 
   const parsed = parseFollowUpRequest(body);
-  if (!parsed.ok) {
-    return Response.json(
-      { error: { code: parsed.code, message: parsed.message } },
-      { status: 400 },
-    );
-  }
+  if (!parsed.ok) return jsonError(400, { code: parsed.code, message: parsed.message });
+
+  const limit = await checkScopeRateLimit("followup", request, visitor.visitorId);
+  if (!limit.allowed) return rateLimitResponse(limit, { "Set-Cookie": cookie });
 
   const repository = getLessonRepository();
   const stored = await repository.get(id);
@@ -79,15 +86,10 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
   }
 
   if (!base) {
-    return Response.json(
-      {
-        error: {
-          code: "not_found",
-          message: "This lesson is no longer available. Generate it again to ask a follow-up.",
-        },
-      },
-      { status: 404 },
-    );
+    return jsonError(404, {
+      code: "not_found",
+      message: "This lesson is no longer available. Generate it again to ask a follow-up.",
+    });
   }
 
   const lesson = base;
@@ -224,6 +226,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
           createdAt: timestamp,
           updatedAt: timestamp,
           sourceExampleId: lesson.sourceExampleId ?? lesson.id,
+          ownerId: visitor.visitorId,
         });
         saved = true;
       } else {
@@ -249,5 +252,5 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
       sections: answerOutcome.sections,
     });
     send("done", { lessonId: targetId, saved, diagramFailed: false });
-  });
+  }, { headers: { "Set-Cookie": cookie } });
 }
