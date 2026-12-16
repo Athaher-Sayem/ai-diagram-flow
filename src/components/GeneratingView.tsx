@@ -1,15 +1,10 @@
 "use client";
 
 import { Check, Circle, LoaderCircle, Orbit, ShieldCheck, Sparkles } from "lucide-react";
-
-export type GenerationStageStatus = "pending" | "current" | "done" | "error";
-
-export type GenerationStage = {
-  id: string;
-  label: string;
-  note?: string;
-  status: GenerationStageStatus;
-};
+import type {
+  GenerationStage,
+  GenerationStageStatus,
+} from "@/lib/client/generation-stages";
 
 type GeneratingViewProps = {
   topic: string;
@@ -17,13 +12,6 @@ type GeneratingViewProps = {
   headline?: string;
   onCancel?: () => void;
 };
-
-export const DEFAULT_GENERATION_STAGES: GenerationStage[] = [
-  { id: "planning", label: "Planning the explanation", status: "pending" },
-  { id: "building", label: "Building the scene", status: "pending" },
-  { id: "checking", label: "Checking it", status: "pending" },
-  { id: "laying-out", label: "Setting the stage", status: "pending" },
-];
 
 function ProgressIcon({ status }: { status: GenerationStageStatus }) {
   if (status === "done") return <Check size={13} aria-hidden="true" />;
