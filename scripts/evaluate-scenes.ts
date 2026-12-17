@@ -1,15 +1,16 @@
 /**
- * Live evaluation for the outline-first pipeline: asks OpenCode Go for a
- * validated lesson plan first, then a scene that must conform to that plan,
- * and writes a summary table. Run with:
+ * Live evaluation for the outline-first pipeline: asks the configured
+ * OpenAI-compatible AI provider for a validated lesson plan first, then a
+ * scene that must conform to that plan, and writes a summary table. Run with:
  *   npm run evaluate:scenes
  * Optional env: EVAL_LIMIT (number of topics), EVAL_CONCURRENCY (1-4).
- * Uses the server-side key from the environment without ever printing it.
+ * Uses AI_PROVIDER, AI_API_KEY, AI_MODEL, and AI_BASE_URL from the server
+ * environment without ever printing the key.
  */
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { getOpenCodeConfig, OpenCodeGoProvider } from "@/lib/ai";
+import { getAiConfig, OpenAICompatibleProvider, type AiConfig } from "@/lib/ai";
 import { generateLessonPlan } from "@/lib/ai/plan-generator";
 import { generateValidatedScene } from "@/lib/ai/scene-generator";
 import { lessonPlanAnswerSections } from "@/lib/lessons/plan";
@@ -67,10 +68,10 @@ function sleep(ms: number) {
 
 async function evaluateTopic(
   entry: EvalTopic,
-  config: NonNullable<ReturnType<typeof getOpenCodeConfig>>,
+  config: AiConfig,
 ): Promise<EvalResult> {
   const started = Date.now();
-  const provider = new OpenCodeGoProvider(config);
+  const provider = new OpenAICompatibleProvider(config);
   const sessionId = `ses_eval_${randomUUID().replace(/-/g, "")}`;
   const input = { topic: entry.topic, material: null };
   const elapsedSeconds = () => Math.round((Date.now() - started) / 100) / 10;
@@ -200,14 +201,14 @@ async function evaluateTopic(
   }
 }
 
-function buildMarkdown(results: EvalResult[], date: string): string {
+function buildMarkdown(results: EvalResult[], date: string, config: AiConfig): string {
   const passed = results.filter((result) => result.ok && result.grade === "pass").length;
   const valid = results.filter((result) => result.ok).length;
   const templates = [...new Set(results.filter((r) => r.ok).map((r) => r.template))].sort();
   const lines = [
     "# Outline-first — live lesson-plan and scene evaluation",
     "",
-    `Run: ${date} · Model: OPENCODE_MODEL env (default deepseek-v4.1-flash) through OpenCode Go`,
+    `Run: ${date} · Provider: ${config.provider} · Model: ${config.model} (AI_MODEL env via OpenAI-compatible Chat Completions)`,
     "",
     `**Summary:** ${valid}/${results.length} topics produced a valid plan + conforming scene; ${passed}/${results.length} passed every heuristic. Templates observed: ${templates.join(", ") || "none"}.`,
     "",
@@ -230,9 +231,11 @@ function buildMarkdown(results: EvalResult[], date: string): string {
 }
 
 async function main() {
-  const config = getOpenCodeConfig();
+  const config = getAiConfig();
   if (!config) {
-    console.error("No OpenCode key found in the server environment.");
+    console.error(
+      "No OpenAI-compatible AI provider configured. Set AI_API_KEY, AI_MODEL, and AI_BASE_URL in the server environment.",
+    );
     process.exitCode = 1;
     return;
   }
@@ -241,10 +244,10 @@ async function main() {
   const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(TOPICS.length, Math.floor(limitRaw)) : TOPICS.length;
   const topics = TOPICS.slice(0, limit);
 
-  const resolvedConfig: NonNullable<ReturnType<typeof getOpenCodeConfig>> = config;
+  const resolvedConfig: AiConfig = config;
   const concurrency = Math.max(1, Math.min(4, Number(process.env.EVAL_CONCURRENCY ?? 2)));
   console.log(
-    `Running live outline-first evaluation for ${topics.length} topic(s) at concurrency ${concurrency} (model ${resolvedConfig.model})`,
+    `Running live outline-first evaluation for ${topics.length} topic(s) at concurrency ${concurrency} (provider ${resolvedConfig.provider}, model ${resolvedConfig.model})`,
   );
   const results: EvalResult[] = new Array(topics.length);
   let nextIndex = 0;
@@ -275,10 +278,14 @@ async function main() {
   const date = new Date().toISOString();
   await writeFile(
     path.join(outDir, "plan-first-eval.json"),
-    JSON.stringify({ date, model: resolvedConfig.model, results }, null, 2),
+    JSON.stringify(
+      { date, provider: resolvedConfig.provider, model: resolvedConfig.model, results },
+      null,
+      2,
+    ),
     "utf8",
   );
-  const markdown = buildMarkdown(results, date);
+  const markdown = buildMarkdown(results, date, resolvedConfig);
   const docDir = path.join(process.cwd(), "docs", "evaluations");
   await mkdir(docDir, { recursive: true });
   await writeFile(path.join(docDir, "plan-first-live-evaluation.md"), markdown, "utf8");

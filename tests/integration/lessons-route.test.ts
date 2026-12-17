@@ -77,11 +77,11 @@ async function readSse(response: Response) {
 
 beforeAll(async () => {
   for (const key of [
-    "OPENCODE_API_KEY",
-    "OPENCODE_API",
-    "OPENCODE_MODEL",
-    "OPENCODE_BASE_URL",
-    "OPENCODE_USER_AGENT",
+    "AI_PROVIDER",
+    "AI_API_KEY",
+    "AI_MODEL",
+    "AI_BASE_URL",
+    "AI_USER_AGENT",
   ]) {
     envBackup[key] = process.env[key];
   }
@@ -151,18 +151,19 @@ beforeEach(() => {
 afterEach(() => {
   replies = [];
   requests = [];
-  process.env.OPENCODE_API_KEY = "test-key";
-  delete process.env.OPENCODE_API;
-  process.env.OPENCODE_BASE_URL = baseUrl;
-  process.env.OPENCODE_MODEL = "deepseek-v4.1-flash";
-  delete process.env.OPENCODE_USER_AGENT;
+  process.env.AI_PROVIDER = "openai-compatible";
+  process.env.AI_API_KEY = "test-key";
+  process.env.AI_MODEL = "test-model";
+  process.env.AI_BASE_URL = baseUrl;
+  delete process.env.AI_USER_AGENT;
 });
 
 beforeAll(() => {
-  process.env.OPENCODE_API_KEY = "test-key";
-  delete process.env.OPENCODE_API;
-  process.env.OPENCODE_MODEL = "deepseek-v4.1-flash";
-  process.env.OPENCODE_BASE_URL = baseUrl;
+  process.env.AI_PROVIDER = "openai-compatible";
+  process.env.AI_API_KEY = "test-key";
+  process.env.AI_MODEL = "test-model";
+  process.env.AI_BASE_URL = baseUrl;
+  delete process.env.AI_USER_AGENT;
 });
 
 afterAll(async () => {
@@ -247,11 +248,11 @@ describe("POST /api/lessons", () => {
     // call in parallel, all on the same session.
     expect(requests).toHaveLength(3);
     const planRequest = requests[0];
-    expect(planRequest.url).toBe("/openai/v1/chat/completions");
+    expect(planRequest.url).toBe("/chat/completions");
     expect(planRequest.headers.authorization).toBe("Bearer test-key");
-    expect(String(planRequest.headers["x-opencode-session"])).toMatch(/^ses_/);
+    expect(planRequest.headers["x-opencode-session"]).toBeUndefined();
     expect(String(planRequest.headers["user-agent"])).toContain("theater-mode-learning/");
-    expect(planRequest.body?.model).toBe("deepseek-v4.1-flash");
+    expect(planRequest.body?.model).toBe("test-model");
     expect(planRequest.body?.stream).toBe(false);
     expect(planRequest.body?.messages?.[0].content).toMatch(/lesson plan/i);
     expect(planRequest.body?.messages?.[1].content).toContain("How a tiny job queue works");
@@ -262,7 +263,8 @@ describe("POST /api/lessons", () => {
     const answerRequest = requests.find((request) => request.body?.stream === true)!;
     expect(answerRequest).toBeTruthy();
     for (const request of requests) {
-      expect(request.headers["x-opencode-session"]).toBe(planRequest.headers["x-opencode-session"]);
+      expect(request.headers["x-opencode-session"]).toBeUndefined();
+      expect(request.headers.authorization).toBe("Bearer test-key");
     }
     expect(sceneRequest.body?.messages?.[1].content).toContain("ACCEPTED LESSON PLAN");
     expect(sceneRequest.body?.messages?.[1].content).toContain("architecture");
@@ -363,9 +365,8 @@ describe("POST /api/lessons", () => {
     expect(requests).toHaveLength(4);
     const jsonRequests = requests.filter((request) => request.body?.stream !== true);
     expect(jsonRequests).toHaveLength(3);
-    expect(jsonRequests[2].headers["x-opencode-session"]).toBe(
-      jsonRequests[1].headers["x-opencode-session"],
-    );
+    expect(jsonRequests[2].headers["x-opencode-session"]).toBeUndefined();
+    expect(jsonRequests[2].url).toBe("/chat/completions");
     const secondMessages = jsonRequests[2].body?.messages ?? [];
     expect(secondMessages).toHaveLength(4);
     expect(secondMessages[2].role).toBe("assistant");
@@ -471,8 +472,9 @@ describe("POST /api/lessons", () => {
   });
 
   it("reports missing provider configuration as a generation error", async () => {
-    delete process.env.OPENCODE_API_KEY;
-    delete process.env.OPENCODE_API;
+    delete process.env.AI_API_KEY;
+    delete process.env.AI_MODEL;
+    delete process.env.AI_BASE_URL;
 
     const response = await POST(makeRequest({ input: "Explain queues" }));
     const { events } = await readSse(response);

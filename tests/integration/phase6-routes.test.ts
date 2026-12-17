@@ -78,9 +78,11 @@ const FOLLOW_UP_TURN: LessonTurn = {
 const envBackup: Record<string, string | undefined> = {};
 
 function clearProviderEnv() {
-  delete process.env.OPENCODE_API_KEY;
-  delete process.env.OPENCODE_API;
-  process.env.OPENCODE_BASE_URL = "http://127.0.0.1:1";
+  delete process.env.AI_PROVIDER;
+  delete process.env.AI_API_KEY;
+  delete process.env.AI_MODEL;
+  delete process.env.AI_BASE_URL;
+  delete process.env.AI_USER_AGENT;
 }
 
 function cachedContent(): CachedLessonContent {

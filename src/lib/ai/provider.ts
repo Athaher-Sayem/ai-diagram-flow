@@ -8,7 +8,7 @@ export type LlmMessage = {
 export type LlmRequest = {
   system: string;
   messages: LlmMessage[];
-  /** Stable session id for this conversation; sent as x-opencode-session. */
+  /** Stable session id for this conversation; adapters may forward it if their provider supports sessions. */
   sessionId: string;
   signal?: AbortSignal;
 };

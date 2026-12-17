@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { getProvider } from "@/lib/ai";
+import { AI_NOT_CONFIGURED_MESSAGE, getProvider } from "@/lib/ai";
 import { generateAnswer } from "@/lib/ai/answer-generator";
 import { generateLessonPlan } from "@/lib/ai/plan-generator";
 import { LlmProviderError } from "@/lib/ai/provider";
@@ -185,10 +185,7 @@ export async function POST(request: Request): Promise<Response> {
       const mapped =
         error instanceof LlmProviderError
           ? error
-          : new LlmProviderError(
-              "config",
-              "The AI provider is not configured on the server. Add OPENCODE_API_KEY to the server environment.",
-            );
+          : new LlmProviderError("config", AI_NOT_CONFIGURED_MESSAGE);
       send("error", {
         scope: "generation",
         message: mapped.message,

@@ -138,11 +138,11 @@ async function readSse(response: Response) {
 
 beforeAll(async () => {
   for (const key of [
-    "OPENCODE_API_KEY",
-    "OPENCODE_API",
-    "OPENCODE_MODEL",
-    "OPENCODE_BASE_URL",
-    "OPENCODE_USER_AGENT",
+    "AI_PROVIDER",
+    "AI_API_KEY",
+    "AI_MODEL",
+    "AI_BASE_URL",
+    "AI_USER_AGENT",
   ]) {
     envBackup[key] = process.env[key];
   }
@@ -190,11 +190,11 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
-  process.env.OPENCODE_API_KEY = "test-key";
-  delete process.env.OPENCODE_API;
-  process.env.OPENCODE_MODEL = "deepseek-v4.1-flash";
-  process.env.OPENCODE_BASE_URL = baseUrl;
-  delete process.env.OPENCODE_USER_AGENT;
+  process.env.AI_PROVIDER = "openai-compatible";
+  process.env.AI_API_KEY = "test-key";
+  process.env.AI_MODEL = "test-model";
+  process.env.AI_BASE_URL = baseUrl;
+  delete process.env.AI_USER_AGENT;
 
   baseScene = makeValidScene();
   basePositioned = await layoutScene(baseScene);
@@ -218,10 +218,10 @@ beforeEach(() => {
 afterEach(() => {
   replies = [];
   requests = [];
-  process.env.OPENCODE_API_KEY = "test-key";
-  delete process.env.OPENCODE_API;
-  process.env.OPENCODE_BASE_URL = baseUrl;
-  process.env.OPENCODE_MODEL = "deepseek-v4.1-flash";
+  process.env.AI_PROVIDER = "openai-compatible";
+  process.env.AI_API_KEY = "test-key";
+  process.env.AI_BASE_URL = baseUrl;
+  process.env.AI_MODEL = "test-model";
 });
 
 afterAll(async () => {
@@ -318,7 +318,9 @@ describe("POST /api/lessons/:id/follow-up", () => {
 
     expect(requests).toHaveLength(3);
     expect(requests[0].body?.stream).toBe(false);
-    expect(requests[0].headers["x-opencode-session"]).toBe("ses_stored_1");
+    expect(requests[0].headers["x-opencode-session"]).toBeUndefined();
+    expect(requests[0].headers.authorization).toBe("Bearer test-key");
+    expect(requests[0].body?.model).toBe("test-model");
     expect(requests[0].body?.messages?.[0].content).toContain("follow-up");
     expect(requests[0].body?.messages?.[1].content).toContain(followUp);
     expect(requests[1].body?.stream).toBe(false);

@@ -131,10 +131,11 @@ beforeAll(async () => {
 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  process.env.OPENCODE_API_KEY = "test-key";
-  delete process.env.OPENCODE_API;
-  process.env.OPENCODE_MODEL = "deepseek-v4.1-flash";
-  process.env.OPENCODE_BASE_URL = baseUrl;
+  process.env.AI_PROVIDER = "openai-compatible";
+  process.env.AI_API_KEY = "test-key";
+  process.env.AI_MODEL = "test-model";
+  process.env.AI_BASE_URL = baseUrl;
+  delete process.env.AI_USER_AGENT;
 });
 
 beforeEach(() => {
@@ -142,9 +143,11 @@ beforeEach(() => {
   requests = [];
   setLessonRepository(new MemoryLessonRepository());
   setKeyValueStore(new MemoryKeyValueStore());
-  process.env.OPENCODE_API_KEY = "test-key";
-  delete process.env.OPENCODE_API;
-  process.env.OPENCODE_BASE_URL = baseUrl;
+  process.env.AI_PROVIDER = "openai-compatible";
+  process.env.AI_API_KEY = "test-key";
+  process.env.AI_MODEL = "test-model";
+  process.env.AI_BASE_URL = baseUrl;
+  delete process.env.AI_USER_AGENT;
 });
 
 afterEach(() => {

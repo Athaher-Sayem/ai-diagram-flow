@@ -1,4 +1,4 @@
-import { getChatCompletionsUrl, type OpenCodeConfig } from "./config";
+import type { AiConfig } from "./config";
 import {
   LlmProviderError,
   type LlmMessage,
@@ -47,7 +47,7 @@ async function toProviderError(response: Response): Promise<LlmProviderError> {
   if (status === 401 || status === 403) {
     return new LlmProviderError(
       "auth",
-      "The AI provider rejected the server's API key. Check OPENCODE_API_KEY and the Go subscription.",
+      "The AI provider rejected the server's API key. Check AI_API_KEY for the configured provider.",
       status,
     );
   }
@@ -61,7 +61,7 @@ async function toProviderError(response: Response): Promise<LlmProviderError> {
   if (status === 400 || status === 404 || status === 422) {
     return new LlmProviderError(
       "invalid_request",
-      `The AI provider rejected the request (HTTP ${status}). Check OPENCODE_MODEL and the server settings.`,
+      `The AI provider rejected the request (HTTP ${status}). Check AI_MODEL and AI_BASE_URL.`,
       status,
     );
   }
@@ -77,33 +77,34 @@ function buildMessages(system: string, messages: LlmMessage[]) {
 }
 
 /**
- * Calls OpenCode Go through its OpenAI-compatible Chat Completions endpoint.
- * Docs: https://opencode.ai/docs/go (base .../inference/go, Chat Completions
- * at /openai/v1/chat/completions, stable x-opencode-session header).
+ * Calls any OpenAI-compatible Chat Completions endpoint. Provider, model, key,
+ * and endpoint come from server-only AI_* env vars so switching providers is
+ * configuration-only.
  */
-export class OpenCodeGoProvider implements LlmProvider {
-  readonly name = "opencode-go";
+export class OpenAICompatibleProvider implements LlmProvider {
+  readonly name: string;
 
   constructor(
-    private readonly config: OpenCodeConfig,
+    private readonly config: AiConfig,
     private readonly fetchImpl: FetchLike = fetch,
-  ) {}
+  ) {
+    this.name = config.provider;
+  }
 
-  private headers(sessionId: string): Record<string, string> {
+  private headers(): Record<string, string> {
     return {
       Authorization: `Bearer ${this.config.apiKey}`,
       "Content-Type": "application/json",
       "User-Agent": this.config.userAgent,
-      "x-opencode-session": sessionId,
     };
   }
 
   async generateJson(request: LlmRequest): Promise<string> {
     let response: Response;
     try {
-      response = await this.fetchImpl(getChatCompletionsUrl(this.config.baseUrl), {
+      response = await this.fetchImpl(this.config.chatCompletionsUrl, {
         method: "POST",
-        headers: this.headers(request.sessionId),
+        headers: this.headers(),
         body: JSON.stringify({
           model: this.config.model,
           messages: buildMessages(request.system, request.messages),
@@ -138,9 +139,9 @@ export class OpenCodeGoProvider implements LlmProvider {
   async *streamText(request: LlmRequest): AsyncIterable<string> {
     let response: Response;
     try {
-      response = await this.fetchImpl(getChatCompletionsUrl(this.config.baseUrl), {
+      response = await this.fetchImpl(this.config.chatCompletionsUrl, {
         method: "POST",
-        headers: this.headers(request.sessionId),
+        headers: this.headers(),
         body: JSON.stringify({
           model: this.config.model,
           messages: buildMessages(request.system, request.messages),

@@ -175,7 +175,7 @@ describe("generateValidatedScene", () => {
         kind: "error",
         error: new LlmProviderError(
           "auth",
-          "The AI provider rejected the server's API key. Check OPENCODE_API_KEY.",
+          "The AI provider rejected the server's API key. Check AI_API_KEY.",
           401,
         ),
       },

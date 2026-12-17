@@ -22,7 +22,7 @@ Type any topic or paste study material. Theater Mode plans a chapter outline fir
 
 ## Stack
 
-Next.js 16 (App Router, TypeScript) · React 19 · Tailwind CSS 4 + modular editorial CSS · React Flow (`@xyflow/react`) · Motion · elkjs · Zustand · Zod · server-only OpenCode Go adapter (Chat Completions over SSE) · `postgres` (postgres.js) for PostgreSQL · `@upstash/redis` for the Upstash REST path and a small RESP client for `REDIS_URL` · Playwright + axe-core + Vitest.
+Next.js 16 (App Router, TypeScript) · React 19 · Tailwind CSS 4 + modular editorial CSS · React Flow (`@xyflow/react`) · Motion · elkjs · Zustand · Zod · server-only OpenAI-compatible Chat Completions adapter (SSE streaming; provider/model/key/base URL from `AI_*` env) · `postgres` (postgres.js) for PostgreSQL · `@upstash/redis` for the Upstash REST path and a small RESP client for `REDIS_URL` · Playwright + axe-core + Vitest.
 
 ## Pages and routes
 
@@ -78,7 +78,7 @@ Errors are JSON `{ error: { code, message } }`; SSE streams emit typed events (`
 
 ```bash
 npm install
-cp .env.example .env.local   # fill in OPENCODE_API_KEY (server-only)
+cp .env.example .env.local   # fill in AI_API_KEY, AI_MODEL and AI_BASE_URL (server-only)
 npm run dev                  # http://localhost:3000
 ```
 
@@ -101,9 +101,11 @@ All secrets are server-only — nothing is prefixed with `NEXT_PUBLIC_`.
 
 | Variable | Required | Notes |
 | --- | --- | --- |
-| `OPENCODE_API_KEY` | yes (or `OPENCODE_API`) | OpenCode Go key; never logged or sent to the browser |
-| `OPENCODE_MODEL` | no | defaults to `deepseek-v4.1-flash` |
-| `OPENCODE_BASE_URL` | no | defaults to `https://opencode.ai/inference/go` |
+| `AI_API_KEY` | yes | API key for the configured OpenAI-compatible provider; never logged or sent to the browser |
+| `AI_MODEL` | yes | Provider model id (e.g. `vendor/model-name`) |
+| `AI_BASE_URL` | yes | Base URL for an OpenAI-compatible Chat Completions API (e.g. `https://openrouter.ai/api/v1`, `https://api.groq.com/openai/v1`) or a full `.../chat/completions` URL |
+| `AI_PROVIDER` | no | Display label for the provider (defaults to `openai-compatible`) |
+| `AI_USER_AGENT` | no | Optional `User-Agent` sent to the provider |
 | `DATABASE_URL` | recommended | PostgreSQL URL. Without it lessons live in memory and reset on restart |
 | `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` | optional | Upstash REST Redis (selected first) |
 | `REDIS_URL` | optional | Standard Redis (`redis://` / `rediss://`), e.g. local `redis:7-alpine` |
@@ -130,7 +132,7 @@ Store selection:
 
 ## Deployment
 
-The project is linked to Vercel (`athaher-sayem-1346s-projects/ai-diagram-flow`) with a Neon Postgres database (`ai-diagram-flow-db`, free plan) connected via the Vercel Marketplace (`DATABASE_URL` in Production, Preview, and Development). `OPENCODE_API_KEY` is set as an encrypted Vercel environment variable for all three environments.
+The project is linked to Vercel (`athaher-sayem-1346s-projects/ai-diagram-flow`) with a Neon Postgres database (`ai-diagram-flow-db`, free plan) connected via the Vercel Marketplace (`DATABASE_URL` in Production, Preview, and Development). AI generation reads server-side `AI_API_KEY`, `AI_MODEL`, `AI_BASE_URL`, and optional `AI_PROVIDER`; OpenCode Go is no longer configured for production. Without those variables, static pages, examples, saved lessons, and shares still work while new AI lessons return the configuration error until a provider is added in the Vercel project settings.
 
 ```bash
 npx vercel --prod --yes
@@ -161,7 +163,7 @@ src/components/diagrams/  DiagramPlate deterministic SVG cover plates
 src/components/lesson/    LessonView, mastheads, chapter rail/articles/figures, checkpoints, follow-up composer, pinned stage, theater overlay, read-along and session hooks
 src/components/library/   LibraryView
 src/components/theater/   Player store/provider, StageCanvas (pan/zoom/free view), viewport controls, transport, scene nodes/edges, visual blocks
-src/lib/ai/               OpenCode Go adapter, plan/scene/answer/follow-up planners and generators, prompts
+src/lib/ai/               OpenAI-compatible Chat Completions adapter, AI_* config resolution, plan/scene/answer/follow-up planners and generators, prompts
 src/lib/lessons/          Plan schema/validation/legacy adapter, view model, example plans, repository contract, examples, visitor cookie, topic hash, input
 src/lib/scene/            Zod schema, validator, plan conformance, craft checks, ELK/custom layout, plate projection
 src/lib/player/           Deterministic engine, timeline, camera helpers, player store
