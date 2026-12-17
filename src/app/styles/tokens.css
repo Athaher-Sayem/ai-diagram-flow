@@ -1,0 +1,41 @@
+:root {
+  color-scheme: light;
+
+  --paper: #f5f1e8;
+  --paper-raised: #fbf8f1;
+  --paper-sunk: #ebe5d7;
+  --ink: #171614;
+  --ink-soft: #4d4a43;
+  --muted-ink: #4d4a43;
+  --muted: #4d4a43;
+  --line: rgba(23, 22, 20, 0.14);
+  --line-strong: rgba(23, 22, 20, 0.32);
+
+  --accent: #1d4ed8;
+  --accent-strong: #1a44bd;
+  --accent-wash: #e8edfb;
+  --request: #1d4ed8;
+  --response: #b45309;
+  --success: #166534;
+  --error: #b91c1c;
+  --focus: #1d4ed8;
+
+  /* Back-compat aliases for surviving inline styles */
+  --bg-page: var(--paper);
+  --bg-panel: var(--paper-raised);
+  --bg-raised: var(--paper-sunk);
+  --bg-soft: var(--paper);
+  --line-old: var(--line);
+
+  --font-display-stack: var(--font-fraunces), "Fraunces", Georgia, "Times New Roman", serif;
+  --font-reading-stack: var(--font-newsreader), "Newsreader", Georgia, "Times New Roman", serif;
+  --font-sans-stack: var(--font-plex-sans), "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono-stack: var(--font-plex-mono), "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --shadow-card: 0 22px 48px -36px rgba(23, 22, 20, 0.5);
+  --shadow-offset: 3px 3px 0 rgba(23, 22, 20, 0.12);
+  --measure: 68ch;
+}

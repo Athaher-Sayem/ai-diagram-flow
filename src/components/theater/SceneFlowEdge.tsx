@@ -15,13 +15,13 @@ export type SceneEdgeData = {
 export type SceneEdgeFlow = Edge<SceneEdgeData, "sceneEdge">;
 
 const PACKET_HEX: Record<string, string> = {
-  request: "#4CD6FF",
-  response: "#FFB454",
-  success: "#5BE3A9",
-  error: "#FF6B7A",
+  request: "#1d4ed8",
+  response: "#b45309",
+  success: "#15803d",
+  error: "#b91c1c",
 };
 
-const FAILED_HEX = "#FF6B7A";
+const FAILED_HEX = "#b91c1c";
 
 function styleForEdge(visual: EdgeVisual): {
   stroke: string;
@@ -37,8 +37,8 @@ function styleForEdge(visual: EdgeVisual): {
   switch (visual.status) {
     case "entering":
       return {
-        stroke: "#7C88AD",
-        marker: "#7C88AD",
+        stroke: "#57534e",
+        marker: "#57534e",
         width: 1.6,
         opacity: 1,
         dashArray: "1",
@@ -46,7 +46,7 @@ function styleForEdge(visual: EdgeVisual): {
         pathLength: 1,
       };
     case "waiting":
-      return { stroke: "#929BBE", marker: "#929BBE", width: 1.1, opacity: 0.5 };
+      return { stroke: "#a8a29e", marker: "#a8a29e", width: 1.25, opacity: 0.65 };
     case "active": {
       const color = PACKET_HEX[packet?.type ?? "request"] ?? PACKET_HEX.request;
       return {
@@ -54,21 +54,19 @@ function styleForEdge(visual: EdgeVisual): {
         marker: color,
         width: 2.5,
         opacity: 1,
-        filter: `drop-shadow(0 0 5px ${color})`,
       };
     }
     case "failed":
       return {
         stroke: FAILED_HEX,
         marker: FAILED_HEX,
-        width: 2.1,
+        width: 2.2,
         opacity: 1,
         dashArray: "6 6",
-        filter: "drop-shadow(0 0 5px rgba(255, 107, 122, 0.55))",
       };
     case "done":
     default:
-      return { stroke: "#8C96B8", marker: "#8C96B8", width: 1.6, opacity: 0.65 };
+      return { stroke: "#78716c", marker: "#78716c", width: 1.6, opacity: 0.75 };
   }
 }
 

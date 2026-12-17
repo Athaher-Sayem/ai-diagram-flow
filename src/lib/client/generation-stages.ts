@@ -16,9 +16,9 @@ export type GenerationProgress = {
 };
 
 const STAGE_DEFINITIONS: Array<{ id: LessonProgressStage; label: string }> = [
-  { id: "planning", label: "Planning the explanation" },
-  { id: "building", label: "Building the scene" },
-  { id: "checking", label: "Checking it" },
+  { id: "planning", label: "Planning chapters and checkpoints" },
+  { id: "building", label: "Drawing the scene while writing chapters" },
+  { id: "checking", label: "Checking the scene" },
   { id: "laying-out", label: "Setting the stage" },
 ];
 

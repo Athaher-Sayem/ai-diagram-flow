@@ -1,3 +1,4 @@
+/* eslint-disable react-hooks/refs, react-hooks/set-state-in-effect -- React Flow owns an imperative viewport; these effects sync pan/zoom state with it. */
 "use client";
 
 import {
@@ -23,12 +24,15 @@ import { clamp, computePlayerView, type NodeStatus, type PlayerView } from "@/li
 import type { PositionedScene } from "@/lib/scene/layout";
 import { SceneFlowEdge, type SceneEdgeFlow } from "./SceneFlowEdge";
 import { SceneNodeCard, type SceneNodeFlow } from "./SceneNodeCard";
+import { StageViewportControls } from "./StageViewportControls";
 import { VisualBlockView } from "./VisualBlockView";
 import { usePlayerApi, usePlayerStore } from "./PlayerProvider";
 import { NODE_KIND_META } from "./nodeIcons";
 
 const NODE_TYPES = { sceneNode: SceneNodeCard } as unknown as NodeTypes;
 const EDGE_TYPES = { sceneEdge: SceneFlowEdge } as unknown as EdgeTypes;
+const MIN_STAGE_ZOOM = 0.4;
+const MAX_STAGE_ZOOM = 2.2;
 
 const STATUS_COPY: Record<NodeStatus, string> = {
   hidden: "Not on stage yet",
@@ -45,6 +49,17 @@ function roundViewport(viewport: Viewport): Viewport {
     y: Math.round(viewport.y * 100) / 100,
     zoom: Math.round(viewport.zoom * 1000) / 1000,
   };
+}
+
+/**
+ * React Flow forwards the d3-zoom event. User gestures carry a DOM
+ * `sourceEvent`; programmatic camera animations (desired step viewports,
+ * Recenter) have `sourceEvent: null` and must not switch to free view.
+ */
+function isUserMoveEvent(event: unknown): boolean {
+  if (!event || typeof event !== "object") return false;
+  if (event instanceof Event) return true;
+  return Boolean((event as { sourceEvent?: unknown }).sourceEvent);
 }
 
 function StageTitleOverlay({
@@ -179,16 +194,38 @@ function NodePopover({
   );
 }
 
-function StageFlowInner({ positioned }: { positioned: PositionedScene }) {
+function StageFlowInner({
+  positioned,
+  caption,
+  mode,
+  visualOverlay,
+  viewportControls,
+}: StageCanvasProps & { positioned: PositionedScene }) {
   const api = usePlayerApi();
   const scene = positioned.scene;
   const state = usePlayerStore((store) => store.state);
   const timings = usePlayerStore((store) => store.timings);
+  const recenterSignal = usePlayerStore((store) => store.recenterSignal);
   const view = useMemo(() => computePlayerView(state, scene, timings), [state, scene, timings]);
   const reactFlow = useReactFlow();
   const reducedMotion = usePrefersReducedMotion();
   const containerRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
+  const [freeView, setFreeView] = useState(false);
+  const [zoomPercent, setZoomPercent] = useState(70);
+  const [needsExploreToggle, setNeedsExploreToggle] = useState(false);
+  const [exploreMode, setExploreMode] = useState(false);
+
+  useEffect(() => {
+    const pointerCoarse = window.matchMedia("(pointer: coarse)").matches;
+    const narrow = window.matchMedia("(max-width: 1023px)").matches;
+    const hasTouch = (navigator.maxTouchPoints ?? 0) > 0;
+    setNeedsExploreToggle(pointerCoarse || (narrow && hasTouch));
+  }, []);
+
+  const allowGestures = mode === "theater" || !needsExploreToggle || exploreMode;
+  const allowGesturesRef = useRef(allowGestures);
+  allowGesturesRef.current = allowGestures;
 
   useEffect(() => {
     const element = containerRef.current;
@@ -231,14 +268,16 @@ function StageFlowInner({ positioned }: { positioned: PositionedScene }) {
       return roundViewport(
         fitBoundsToViewport(bounds, size, {
           padding: isNarrow ? 22 : 36,
-          bottomInset: stepItem.visual ? visualInset : 0,
+          // Read-along renders figure blocks inline, so the stage doesn't need
+          // to reserve space for the overlay visual.
+          bottomInset: visualOverlay && stepItem.visual ? visualInset : 0,
           minZoom: 0.3,
           maxZoom: 1.08,
         }),
       );
     });
     return { overview, stepViewports };
-  }, [positioned, scene, size, isNarrow, visualInset]);
+  }, [positioned, scene, size, isNarrow, visualInset, visualOverlay]);
 
   const desiredViewport = useMemo(() => {
     if (!camera) return null;
@@ -253,9 +292,66 @@ function StageFlowInner({ positioned }: { positioned: PositionedScene }) {
   }, [camera, view.finished, view.showTitle, view.cursor, view.cameraProgress, reducedMotion]);
 
   useEffect(() => {
-    if (!desiredViewport) return;
+    if (!desiredViewport || freeView) return;
     void reactFlow.setViewport(desiredViewport, { duration: 0 });
-  }, [desiredViewport, reactFlow]);
+    setZoomPercent(Math.round(desiredViewport.zoom * 100));
+  }, [desiredViewport, reactFlow, freeView]);
+
+  // Starting playback or finishing re-engages the follow camera.
+  useEffect(() => {
+    if (state.status === "playing") setFreeView(false);
+  }, [state.status]);
+
+  const recenter = useCallback(() => {
+    setFreeView(false);
+    if (!desiredViewport) return;
+    void reactFlow.setViewport(desiredViewport, {
+      duration: reducedMotion ? 0 : 220,
+    });
+    setZoomPercent(Math.round(desiredViewport.zoom * 100));
+  }, [desiredViewport, reactFlow, reducedMotion]);
+
+  // Lesson shortcut "R" bumps the store's recenterSignal.
+  const lastRecenterSignal = useRef(recenterSignal);
+  useEffect(() => {
+    if (recenterSignal === lastRecenterSignal.current) return;
+    lastRecenterSignal.current = recenterSignal;
+    recenter();
+  }, [recenterSignal, recenter]);
+
+  const zoomBy = useCallback(
+    (factor: number) => {
+      const current = reactFlow.getViewport().zoom;
+      const next = clamp(current * factor, MIN_STAGE_ZOOM, MAX_STAGE_ZOOM);
+      setFreeView(true);
+      void reactFlow.zoomTo(next, { duration: 0 });
+      setZoomPercent(Math.round(next * 100));
+    },
+    [reactFlow],
+  );
+
+  // Ctrl/Cmd + wheel (and pinch on trackpads) zooms the diagram; plain wheel
+  // keeps scrolling the page. Requires a non-passive listener to preventDefault.
+  useEffect(() => {
+    const element = containerRef.current;
+    if (!element) return;
+    function handleWheel(event: WheelEvent) {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      if (!allowGesturesRef.current) return;
+      event.preventDefault();
+      const current = reactFlow.getViewport().zoom;
+      const next = clamp(
+        current * Math.exp(-event.deltaY * 0.002),
+        MIN_STAGE_ZOOM,
+        MAX_STAGE_ZOOM,
+      );
+      setFreeView(true);
+      void reactFlow.zoomTo(next, { duration: 0 });
+      setZoomPercent(Math.round(next * 100));
+    }
+    element.addEventListener("wheel", handleWheel, { passive: false });
+    return () => element.removeEventListener("wheel", handleWheel);
+  }, [reactFlow]);
 
   const interactive = !view.finished && !view.showTitle;
 
@@ -328,11 +424,14 @@ function StageFlowInner({ positioned }: { positioned: PositionedScene }) {
   return (
     <div
       ref={containerRef}
-      className="stage-flow-wrap"
+      className={`stage-flow-wrap ${exploreMode ? "stage-explore-on" : ""} ${freeView ? "is-free-view" : ""}`}
       data-phase={view.phase}
       data-step={view.stepNumber}
       data-finished={view.finished ? "true" : "false"}
       data-reduced-motion={reducedMotion ? "true" : "false"}
+      data-free-view={freeView ? "true" : "false"}
+      data-zoom={zoomPercent}
+      data-needs-explore={needsExploreToggle ? "true" : "false"}
       data-testid="stage-flow"
     >
       <ReactFlow
@@ -341,22 +440,34 @@ function StageFlowInner({ positioned }: { positioned: PositionedScene }) {
         nodeTypes={NODE_TYPES}
         edgeTypes={EDGE_TYPES}
         defaultViewport={{ x: 0, y: 0, zoom: 0.7 }}
-        minZoom={0.2}
-        maxZoom={1.8}
+        minZoom={MIN_STAGE_ZOOM}
+        maxZoom={MAX_STAGE_ZOOM}
         fitView={false}
         nodesDraggable={false}
         nodesConnectable={false}
         nodesFocusable={false}
         edgesFocusable={false}
         elementsSelectable={false}
-        panOnDrag={false}
+        panOnDrag={allowGestures}
         panOnScroll={false}
         zoomOnScroll={false}
-        zoomOnPinch={false}
+        zoomOnPinch={allowGestures}
         zoomOnDoubleClick={false}
         selectionOnDrag={false}
         preventScrolling={false}
         disableKeyboardA11y
+        onMoveStart={(event) => {
+          if (isUserMoveEvent(event)) setFreeView(true);
+        }}
+        onMove={(_event, viewport) => {
+          setZoomPercent(Math.round(viewport.zoom * 100));
+        }}
+        onMoveEnd={(_event, viewport) => {
+          // User drags already enter free view in onMoveStart. React Flow also
+          // delivers a deferred move-end after the gesture, which must not undo
+          // a Recenter that started in between.
+          setZoomPercent(Math.round(viewport.zoom * 100));
+        }}
         proOptions={{ hideAttribution: false }}
       />
 
@@ -366,7 +477,7 @@ function StageFlowInner({ positioned }: { positioned: PositionedScene }) {
         {view.finished ? <RecapOverlay scene={scene} reducedMotion={reducedMotion} /> : null}
       </AnimatePresence>
 
-      {visualBlock && visualProgress > 0 ? (
+      {visualOverlay && visualBlock && visualProgress > 0 ? (
         <div
           className="stage-visual-overlay"
           style={{
@@ -377,6 +488,25 @@ function StageFlowInner({ positioned }: { positioned: PositionedScene }) {
         >
           <VisualBlockView block={visualBlock} settledSeconds={view.settledSeconds} />
         </div>
+      ) : null}
+
+      {caption ? (
+        <div className="stage-caption" data-testid="stage-caption">
+          {caption}
+        </div>
+      ) : null}
+
+      {viewportControls ? (
+        <StageViewportControls
+          zoomPercent={zoomPercent}
+          freeView={freeView}
+          needsExploreToggle={needsExploreToggle}
+          exploreMode={exploreMode}
+          onZoomIn={() => zoomBy(1.2)}
+          onZoomOut={() => zoomBy(1 / 1.2)}
+          onRecenter={recenter}
+          onToggleExplore={() => setExploreMode((value) => !value)}
+        />
       ) : null}
 
       <AnimatePresence>
@@ -393,10 +523,34 @@ function StageFlowInner({ positioned }: { positioned: PositionedScene }) {
   );
 }
 
-export function StageCanvas({ positioned }: { positioned: PositionedScene }) {
+export type StageCanvasProps = {
+  positioned: PositionedScene;
+  /** Compact step caption shown on the stage (read-along mode). */
+  caption?: string;
+  /** Theater mode always allows pan/zoom gestures; read-along uses the touch explore toggle. */
+  mode?: "read-along" | "theater";
+  /** Set false in read-along so rich visual blocks render as inline figures instead. */
+  visualOverlay?: boolean;
+  /** Set false to hide the pan/zoom controls (not used on lesson pages). */
+  viewportControls?: boolean;
+};
+
+export function StageCanvas({
+  positioned,
+  caption,
+  mode = "read-along",
+  visualOverlay = true,
+  viewportControls = true,
+}: StageCanvasProps) {
   return (
     <ReactFlowProvider>
-      <StageFlowInner positioned={positioned} />
+      <StageFlowInner
+        positioned={positioned}
+        caption={caption}
+        mode={mode}
+        visualOverlay={visualOverlay}
+        viewportControls={viewportControls}
+      />
     </ReactFlowProvider>
   );
 }

@@ -19,14 +19,14 @@ describe("generation stage progress", () => {
     let stages = createGenerationStages();
     stages = applyGenerationProgress(stages, {
       stage: "planning",
-      message: "Planning the explanation",
+      message: "Planning chapters and checkpoints",
     });
     expect(stages[0]).toMatchObject({ id: "planning", status: "current" });
     expect(stages[0].note).toBeUndefined();
 
     stages = applyGenerationProgress(stages, {
       stage: "building",
-      message: "Building the scene",
+      message: "Drawing the scene while writing chapters",
       attempt: 1,
     });
     expect(stages.map((stage) => stage.status)).toEqual(["done", "current", "pending", "pending"]);

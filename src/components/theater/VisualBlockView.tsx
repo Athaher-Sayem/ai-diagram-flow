@@ -14,7 +14,7 @@ const KIND_LABEL: Record<VisualBlock["type"], string> = {
   comparison: "Comparison",
 };
 
-const SERIES_COLORS = ["#4CD6FF", "#FFB454", "#5BE3A9", "#FF6B7A"];
+const SERIES_COLORS = ["#1d4ed8", "#b45309", "#15803d", "#b91c1c"];
 
 const STATUS_LABEL: Record<string, string> = {
   hit: "Hit",
@@ -177,10 +177,10 @@ function HeatmapBlock({ block }: { block: Extract<VisualBlock, { type: "heatmap"
             <tr key={block.rowLabels[rowIndex] ?? rowIndex}>
               <th scope="row">{block.rowLabels[rowIndex] ?? `Row ${rowIndex + 1}`}</th>
               {row.map((value, colIndex) => {
-                const alpha = 0.08 + Math.min(1, Math.max(0, value)) * 0.72;
+                const alpha = 0.06 + Math.min(1, Math.max(0, value)) * 0.84;
                 const style: CSSProperties = {
-                  backgroundColor: `rgba(76, 214, 255, ${alpha.toFixed(2)})`,
-                  color: value > 0.55 ? "#061226" : "var(--ink)",
+                  backgroundColor: `rgba(29, 78, 216, ${alpha.toFixed(2)})`,
+                  color: value > 0.5 ? "#ffffff" : "var(--ink)",
                 };
                 return (
                   <td key={colIndex} style={style}>
@@ -356,16 +356,18 @@ function ComparisonBlock({
 export function VisualBlockView({
   block,
   settledSeconds = 0,
+  variant = "stage",
 }: {
   block: VisualBlock;
   settledSeconds?: number;
+  variant?: "stage" | "figure";
 }) {
   return (
-    <div className="visual-block">
+    <div className={`visual-block ${variant === "figure" ? "is-figure" : ""}`}>
       <div className="visual-head">
         <div>
           <p className="eyebrow" style={{ fontSize: 9.5 }}>
-            Detail on stage
+            {variant === "figure" ? "Figure" : "Detail on stage"}
           </p>
           <h3 className="visual-title">{block.title}</h3>
         </div>

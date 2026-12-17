@@ -64,14 +64,17 @@ export async function consumeLessonStream(
 export async function postLessonStream(
   input: string,
   signal: AbortSignal,
+  template?: string,
 ): Promise<Response> {
+  const body: { input: string; template?: string } = { input };
+  if (template && template !== "auto") body.template = template;
   return fetch("/api/lessons", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Accept: "text/event-stream",
     },
-    body: JSON.stringify({ input }),
+    body: JSON.stringify(body),
     signal,
   });
 }

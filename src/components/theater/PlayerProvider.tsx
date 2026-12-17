@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { useStore } from "zustand";
 import {
   createPlayerStore,
@@ -15,16 +15,23 @@ export function PlayerProvider({
   lessonKey,
   timings,
   autoPlay = true,
+  initialStepIndex,
   children,
 }: {
   lessonKey: string;
   timings: StepTiming[];
   autoPlay?: boolean;
+  initialStepIndex?: number;
   children: ReactNode;
 }) {
   const [store] = useState(() =>
-    createPlayerStore({ lessonKey, timings, autoPlay }),
+    createPlayerStore({ lessonKey, timings, autoPlay, initialStepIndex }),
   );
+
+  // A follow-up can add steps and change timings without remounting the store.
+  useEffect(() => {
+    store.setState({ timings });
+  }, [store, timings]);
 
   return <PlayerContext.Provider value={store}>{children}</PlayerContext.Provider>;
 }

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { SharedLesson } from "@/components/SharedLesson";
+import { SharedLessonClient } from "@/components/lesson/SharedLessonClient";
+import { buildLegacyLessonPlan } from "@/lib/lessons/plan";
 import { getLessonRepository } from "@/lib/lessons/store";
 
 export const dynamic = "force-dynamic";
@@ -25,9 +26,9 @@ async function loadSharedLesson(shareId: string) {
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { shareId } = await params;
   const stored = await loadSharedLesson(shareId);
-  if (!stored) return { title: "Shared lesson not found — Theater Mode" };
+  if (!stored) return { title: "Shared lesson not found" };
   return {
-    title: `${stored.scene.title} — Theater Mode`,
+    title: `${stored.scene.title}`,
     description: `A shared theater-mode visual lesson: ${stored.topic}`,
   };
 }
@@ -37,13 +38,17 @@ export default async function SharedLessonPage({ params }: PageProps) {
   const stored = await loadSharedLesson(shareId);
   if (!stored) notFound();
 
+  const plan =
+    stored.plan ?? buildLegacyLessonPlan({ scene: stored.scene, turns: stored.turns });
+
   return (
-    <SharedLesson
+    <SharedLessonClient
       lesson={{
         id: stored.id,
         topic: stored.topic,
         positioned: stored.positioned,
         turns: stored.turns,
+        plan,
         isExample: false,
         saved: true,
         shareId: stored.shareId ?? shareId,

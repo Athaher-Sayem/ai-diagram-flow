@@ -1,7 +1,7 @@
-import { TheaterApp } from "@/components/TheaterApp";
+import { LandingPage } from "@/components/landing/LandingPage";
 import { getExampleLessons } from "@/lib/lessons/examples";
 
 export default async function HomePage() {
   const examples = await getExampleLessons();
-  return <TheaterApp examples={examples} />;
+  return <LandingPage examples={examples} />;
 }
