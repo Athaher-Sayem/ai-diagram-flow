@@ -19,6 +19,7 @@ import type { StoredLesson } from "@/lib/lessons/store";
 import { computeTopicHash } from "@/lib/lessons/topic-hash";
 import type { LessonTurn } from "@/lib/lessons/types";
 import { TINY_POSITIONED, TINY_SCENE } from "../fixtures/positioned-scene";
+import { makeValidPlan } from "../fixtures/lesson-plan";
 
 const INITIAL_TURN: LessonTurn = {
   id: "turn-initial",
@@ -273,6 +274,34 @@ describe("lesson cache", () => {
     } finally {
       errorSpy.mockRestore();
     }
+  });
+
+  it("accepts legacy cached payloads without a plan and preserves valid plans", async () => {
+    const store = new MemoryKeyValueStore();
+    const legacy = validContent();
+    delete (legacy as { plan?: unknown }).plan;
+    await store.set(lessonCacheKey("legacy"), JSON.stringify(legacy), 60);
+    const readLegacy = await readCachedLesson("legacy", store);
+    expect(readLegacy?.scene.title).toBe(TINY_SCENE.title);
+    expect(readLegacy?.plan ?? null).toBeNull();
+
+    const plan = makeValidPlan();
+    const withPlan = { ...validContent(), plan };
+    await store.set(lessonCacheKey("with-plan"), JSON.stringify(withPlan), 60);
+    const readPlan = await readCachedLesson("with-plan", store);
+    expect(readPlan?.plan).toEqual(plan);
+
+    const invalidPlan = { ...validContent(), plan: { version: 1, chapters: [] } };
+    await store.set(lessonCacheKey("bad-plan"), JSON.stringify(invalidPlan), 60);
+    expect(await readCachedLesson("bad-plan", store)).toBeNull();
+  });
+
+  it("copies a stored plan into cached content without sharing references", () => {
+    const plan = makeValidPlan();
+    const content = toCachedContent(storedLesson({ plan }));
+    expect(content.plan).toEqual(plan);
+    expect(content.plan).not.toBe(plan);
+    expect(toCachedContent(storedLesson({ plan: null })).plan).toBeNull();
   });
 
   it("keeps only the initial answer turn when building cached content", () => {

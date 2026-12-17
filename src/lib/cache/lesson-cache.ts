@@ -1,4 +1,5 @@
 import { getKeyValueStore, type KeyValueStore } from "@/lib/cache";
+import { validateLessonPlan, type LessonPlan } from "@/lib/lessons/plan";
 import type { StoredLesson } from "@/lib/lessons/store";
 import type { LessonTurn } from "@/lib/lessons/types";
 import type { PositionedScene } from "@/lib/scene/layout";
@@ -13,6 +14,7 @@ export type CachedLessonContent = {
   scene: PositionedScene["scene"];
   positioned: PositionedScene;
   turns: LessonTurn[];
+  plan?: LessonPlan | null;
 };
 
 export function lessonCacheKey(topicHash: string): string {
@@ -32,6 +34,7 @@ export function toCachedContent(lesson: StoredLesson): CachedLessonContent {
     scene: structuredClone(lesson.scene),
     positioned: structuredClone(lesson.positioned),
     turns: initialTurn ? [structuredClone(initialTurn)] : [],
+    plan: lesson.plan ? structuredClone(lesson.plan) : null,
   };
 }
 
@@ -49,7 +52,13 @@ function isCachedLessonContent(value: unknown): value is CachedLessonContent {
   // Guard against a corrupted cache entry ever reaching the animation engine.
   const parsedScene = sceneSchema.safeParse(candidate.scene);
   if (!parsedScene.success) return false;
-  return validateScene(parsedScene.data).success;
+  if (!validateScene(parsedScene.data).success) return false;
+
+  if (candidate.plan !== undefined && candidate.plan !== null) {
+    const planCheck = validateLessonPlan(candidate.plan, { mode: "extension" });
+    if (!planCheck.ok) return false;
+  }
+  return true;
 }
 
 export async function readCachedLesson(

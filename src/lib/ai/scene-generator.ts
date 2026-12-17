@@ -1,4 +1,7 @@
+import type { LessonChapter, LessonPlan } from "@/lib/lessons/plan";
 import { layoutScene, type PositionedScene } from "@/lib/scene/layout";
+import { assessSceneCraft } from "@/lib/scene/craft";
+import { validateSceneAgainstPlan } from "@/lib/scene/plan-conformance";
 import type { Scene } from "@/lib/scene/schema";
 import {
   parseSceneJson,
@@ -6,9 +9,12 @@ import {
   validateSceneContinuity,
 } from "@/lib/scene/validate";
 import {
+  buildSceneCraftReviewMessage,
+  buildSceneFromPlanUserPrompt,
   buildSceneRetryMessage,
   buildSceneRevisionUserPrompt,
   buildSceneUserPrompt,
+  SCENE_PLAN_ADDENDUM,
   SCENE_REVISION_ADDENDUM,
   SCENE_SYSTEM_PROMPT,
   type LessonInput,
@@ -70,6 +76,10 @@ export type GenerateSceneOptions = {
   mode?: "create" | "revise";
   baseScene?: Scene;
   question?: string;
+  /** Outline-first plan: when provided, the scene must conform to this plan. */
+  plan?: LessonPlan;
+  /** In revise mode, the new chapter that must be appended exactly (steps included). */
+  newChapter?: LessonChapter;
 };
 
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -124,6 +134,8 @@ export async function generateValidatedScene(
     mode = "create",
     baseScene,
     question,
+    plan,
+    newChapter,
   } = options;
 
   if (signal?.aborted) {
@@ -143,22 +155,37 @@ export async function generateValidatedScene(
 
   const totalAttempts = Math.max(1, Math.floor(maxRetries) + 1);
   const emit = (event: SceneProgressEvent) => onProgress?.(event);
-  const systemPrompt = revising
-    ? `${SCENE_SYSTEM_PROMPT}\n\n${SCENE_REVISION_ADDENDUM}`
-    : SCENE_SYSTEM_PROMPT;
+  const systemPrompt = [
+    SCENE_SYSTEM_PROMPT,
+    plan ? SCENE_PLAN_ADDENDUM : null,
+    revising ? SCENE_REVISION_ADDENDUM : null,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 
-  emit({
-    stage: "planning",
-    message: revising ? "Planning the update" : "Planning the explanation",
-    attempt: 1,
-  });
+  if (!plan) {
+    emit({
+      stage: "planning",
+      message: revising ? "Planning the update" : "Planning the explanation",
+      attempt: 1,
+    });
+  }
 
   const messages: LlmMessage[] = [
     {
       role: "user",
-      content: revising
-        ? buildSceneRevisionUserPrompt(input, baseScene!, question!.trim())
-        : buildSceneUserPrompt(input),
+      content: plan
+        ? buildSceneFromPlanUserPrompt({
+            input,
+            plan,
+            mode: revising ? "revise" : "create",
+            baseScene,
+            question: question?.trim(),
+            newChapter,
+          })
+        : revising
+          ? buildSceneRevisionUserPrompt(input, baseScene!, question!.trim())
+          : buildSceneUserPrompt(input),
     },
   ];
 
@@ -239,10 +266,12 @@ export async function generateValidatedScene(
       if (validation.success) {
         const continuityErrors =
           revising && baseScene ? validateSceneContinuity(baseScene, validation.scene) : [];
-        if (continuityErrors.length === 0) {
+        const planErrors = plan ? validateSceneAgainstPlan(validation.scene, plan) : [];
+        const allErrors = [...continuityErrors, ...planErrors];
+        if (allErrors.length === 0) {
           acceptedScene = validation.scene;
         } else {
-          errors = continuityErrors;
+          errors = allErrors;
         }
       } else {
         errors = validation.errors;
@@ -250,6 +279,69 @@ export async function generateValidatedScene(
     }
 
     if (acceptedScene) {
+      let finalScene = acceptedScene;
+
+      if (plan) {
+        const craftIssues = assessSceneCraft(acceptedScene, plan);
+        if (craftIssues.length > 0) {
+          // One self-review polish pass. It never replaces a valid scene with an
+          // invalid one, and it only runs when deterministic checks find issues.
+          attempt += 1;
+          emit({
+            stage: "checking",
+            message: "Running a craft review of the scene",
+            attempt,
+          });
+          const reviewMessages: LlmMessage[] = [
+            ...messages,
+            { role: "assistant", content: raw.slice(0, MAX_RAW_OUTPUT_IN_REPAIR) },
+            { role: "user", content: buildSceneCraftReviewMessage(craftIssues) },
+          ];
+          let reviewRaw: string | null = null;
+          try {
+            reviewRaw = await provider.generateJson({
+              system: systemPrompt,
+              messages: reviewMessages,
+              sessionId,
+              signal: createRequestSignal(signal, timeoutMs),
+            });
+          } catch (error) {
+            const mapped =
+              error instanceof LlmProviderError
+                ? error
+                : new LlmProviderError(
+                    "upstream",
+                    "The AI provider failed during the craft review.",
+                  );
+            if (mapped.code === "aborted" || signal?.aborted) {
+              return {
+                ok: false,
+                reason: "aborted",
+                message: "Generation was cancelled.",
+                attempts: attempt,
+              };
+            }
+          }
+
+          if (reviewRaw) {
+            const reviewParsed = parseSceneJson(reviewRaw);
+            if (reviewParsed.success) {
+              const reviewValidation = validateScene(reviewParsed.value);
+              if (reviewValidation.success) {
+                const reviewContinuity =
+                  revising && baseScene
+                    ? validateSceneContinuity(baseScene, reviewValidation.scene)
+                    : [];
+                const reviewPlanErrors = validateSceneAgainstPlan(reviewValidation.scene, plan);
+                if (reviewContinuity.length === 0 && reviewPlanErrors.length === 0) {
+                  finalScene = reviewValidation.scene;
+                }
+              }
+            }
+          }
+        }
+      }
+
       emit({
         stage: "checking",
         message: revising ? "Updated scene passed validation" : "Scene passed validation",
@@ -257,10 +349,10 @@ export async function generateValidatedScene(
       });
       emit({ stage: "laying-out", message: "Setting the stage", attempt });
       try {
-        const positioned = await layoutScene(acceptedScene);
+        const positioned = await layoutScene(finalScene);
         return {
           ok: true,
-          scene: acceptedScene,
+          scene: finalScene,
           positioned,
           attempts: attempt,
         };

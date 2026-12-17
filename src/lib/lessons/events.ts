@@ -1,5 +1,6 @@
 import type { PositionedScene } from "@/lib/scene/layout";
 import type { Scene } from "@/lib/scene/schema";
+import type { LessonPlan } from "./plan";
 import type { AnswerSection } from "./types";
 
 export type LessonProgressStage =
@@ -22,6 +23,7 @@ export type LessonEventMap = {
     message: string;
     attempt?: number;
   };
+  "plan-ready": { plan: LessonPlan };
   "scene-ready": {
     lessonId: string;
     scene: Scene;
@@ -65,6 +67,7 @@ export type LessonEvent = {
 const KNOWN_EVENTS = new Set<string>([
   "meta",
   "progress",
+  "plan-ready",
   "scene-ready",
   "diagram-error",
   "answer-plan",

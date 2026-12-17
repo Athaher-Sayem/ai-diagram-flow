@@ -23,6 +23,7 @@ import { PostgresLessonRepository } from "@/lib/db/postgres-repository";
 import type { StoredLesson } from "@/lib/lessons/store";
 import type { LessonTurn } from "@/lib/lessons/types";
 import type { PositionedScene } from "@/lib/scene/layout";
+import { makeValidPlan } from "../tests/fixtures/lesson-plan";
 import { TINY_POSITIONED, TINY_SCENE } from "../tests/fixtures/positioned-scene";
 
 if (existsSync(".env.local")) {
@@ -80,6 +81,7 @@ async function verifyPostgres() {
   const id = randomUUID();
   const now = new Date().toISOString();
   const positioned = structuredClone(TINY_POSITIONED) as unknown as PositionedScene;
+  const plan = makeValidPlan();
   const record: StoredLesson = {
     id,
     topic: "Verification topic",
@@ -88,6 +90,7 @@ async function verifyPostgres() {
     scene: structuredClone(TINY_SCENE),
     positioned,
     turns: makeTurns(),
+    plan,
     sessionId: "ses_verify",
     createdAt: now,
     updatedAt: now,
@@ -101,7 +104,8 @@ async function verifyPostgres() {
   assert(loaded && loaded.id === id, "inserted lesson can be loaded by id");
   assert(loaded.turns.length === 1 && loaded.scene.steps.length === 6, "jsonb columns round-trip");
   assert(loaded.topicHash === topicHash && loaded.ownerId === owner, "hash and owner persisted");
-  log("Postgres get returns the stored lesson with parsed JSON columns");
+  assert(loaded.plan?.chapters.length === plan.chapters.length, "plan jsonb column round-trips");
+  log("Postgres get returns the stored lesson with parsed JSON columns including plan");
 
   const followUp: LessonTurn = {
     id: randomUUID(),
@@ -117,15 +121,18 @@ async function verifyPostgres() {
     followUps: [],
   };
   const updatedAt = new Date(Date.now() + 1000).toISOString();
+  const updatedPlan = makeValidPlan({ estimatedMinutes: 6 });
   const updated = await repo.update(id, {
     scene: record.scene,
     positioned: record.positioned,
     turns: [...loaded.turns, followUp],
+    plan: updatedPlan,
     updatedAt,
   });
   assert(updated && updated.turns.length === 2, "update appends the follow-up turn");
   assert(updated.updatedAt === updatedAt, "update persists updatedAt");
-  log("Postgres update persists new turns and timestamps");
+  assert(updated.plan?.estimatedMinutes === 6, "update persists plan changes");
+  log("Postgres update persists new turns, plan changes and timestamps");
 
   const byHash = await repo.findByTopicHash(topicHash);
   assert(byHash?.id === id, "findByTopicHash returns the newest matching lesson");
@@ -143,15 +150,19 @@ async function verifyPostgres() {
   assert(again === shareId, "setShareId is idempotent");
   const shared = await repo.findByShareId(shareId);
   assert(shared?.id === id, "findByShareId resolves the shared lesson");
-  log("Postgres share id set/find is idempotent");
+  assert(!(await repo.clearShareId(id, "verify-owner-someone-else")), "clearShareId rejects non-owners");
+  assert((await repo.clearShareId(id, owner)) === true, "clearShareId clears an owned share id");
+  assert((await repo.findByShareId(shareId)) === null, "revoked share id no longer resolves");
+  log("Postgres share id set/find/revoke is owner-scoped");
 
   assert((await repo.get("example-redis")) === null, "non-uuid ids return null without a SQL error");
   assert((await repo.update("example-redis", { scene: record.scene, positioned, turns: [], updatedAt })) === null, "non-uuid update returns null");
   log("Postgres guards non-UUID example ids");
 
-  await sql`DELETE FROM lessons WHERE owner_id = ${owner}`;
+  assert(!(await repo.deleteOwned(id, "verify-owner-someone-else")), "deleteOwned rejects non-owners");
+  assert((await repo.deleteOwned(id, owner)) === true, "deleteOwned removes an owned lesson");
   assert((await repo.get(id)) === null, "cleanup removed the verification lesson");
-  log("Postgres cleanup removed the verification rows");
+  log("Postgres owner-scoped delete removed the verification rows");
 }
 
 async function verifyRedis() {
@@ -188,12 +199,18 @@ async function verifyRedis() {
     scene: structuredClone(TINY_SCENE),
     positioned: structuredClone(TINY_POSITIONED) as unknown as PositionedScene,
     turns: makeTurns(),
+    plan: makeValidPlan(),
   };
   await writeCachedLesson(hash, content, store);
   const raw = await store.get(lessonCacheKey(hash));
   assert(typeof raw === "string" && raw.includes("Cached verification topic"), "lesson cache stored JSON in Redis");
   const read = await readCachedLesson(hash, store);
-  assert(read?.scene.title === TINY_SCENE.title && read.turns.length === 1, "lesson cache reads back from Redis");
+  assert(
+    read?.scene.title === TINY_SCENE.title &&
+      read.turns.length === 1 &&
+      read.plan?.chapters.length === 3,
+    "lesson cache reads back from Redis including the plan",
+  );
   log("Lesson cache round-trips through real Redis");
 
   const chunks: string[] = [];

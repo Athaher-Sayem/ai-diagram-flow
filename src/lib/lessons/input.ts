@@ -1,7 +1,11 @@
 import { z } from "zod";
 import { splitLessonInput, type LessonInput } from "@/lib/ai/prompts";
+import { TEMPLATES, type Template } from "@/lib/scene/schema";
 
 export const MAX_INPUT_CHARS = 18_000;
+
+export const templateChoiceSchema = z.enum(["auto", ...TEMPLATES]);
+export type TemplateChoice = z.infer<typeof templateChoiceSchema>;
 
 export const lessonRequestSchema = z
   .object({
@@ -10,6 +14,7 @@ export const lessonRequestSchema = z
       .trim()
       .min(1, "Enter a topic or paste study material first.")
       .max(MAX_INPUT_CHARS, `Paste at most ${MAX_INPUT_CHARS.toLocaleString("en-US")} characters.`),
+    template: templateChoiceSchema.optional(),
   })
   .strict();
 
@@ -41,7 +46,7 @@ export function parseFollowUpRequest(body: unknown): ParsedFollowUpRequest {
 }
 
 export type ParsedLessonRequest =
-  | { ok: true; input: LessonInput }
+  | { ok: true; input: LessonInput; template?: Template }
   | { ok: false; code: "invalid_input"; message: string };
 
 export function parseLessonRequest(body: unknown): ParsedLessonRequest {
@@ -53,8 +58,16 @@ export function parseLessonRequest(body: unknown): ParsedLessonRequest {
       message: parsed.error.issues[0]?.message ?? "Enter a topic or paste study material first.",
     };
   }
+  const template =
+    parsed.data.template && parsed.data.template !== "auto"
+      ? parsed.data.template
+      : undefined;
   try {
-    return { ok: true, input: splitLessonInput(parsed.data.input) };
+    return {
+      ok: true,
+      input: splitLessonInput(parsed.data.input),
+      ...(template ? { template } : {}),
+    };
   } catch (error) {
     return {
       ok: false,

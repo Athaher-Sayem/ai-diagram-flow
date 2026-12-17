@@ -2,6 +2,7 @@ import { getSql } from "@/lib/db/postgres";
 import { PostgresLessonRepository } from "@/lib/db/postgres-repository";
 import type { PositionedScene } from "@/lib/scene/layout";
 import type { Scene } from "@/lib/scene/schema";
+import type { LessonPlan } from "./plan";
 import type { LessonTurn } from "./types";
 
 export type StoredLesson = {
@@ -13,6 +14,7 @@ export type StoredLesson = {
   scene: Scene;
   positioned: PositionedScene;
   turns: LessonTurn[];
+  plan?: LessonPlan | null;
   sessionId: string;
   createdAt: string;
   updatedAt: string;
@@ -25,6 +27,8 @@ export type LessonUpdatePatch = {
   scene: Scene;
   positioned: PositionedScene;
   turns: LessonTurn[];
+  /** When the property is present it overwrites the stored plan; omitted preserves it. */
+  plan?: LessonPlan | null;
   updatedAt: string;
   sessionId?: string;
 };
@@ -35,6 +39,7 @@ export type LessonSummary = {
   title: string;
   template: string;
   stepCount: number;
+  chapterCount: number;
   updatedAt: string;
   shareId: string | null;
 };
@@ -48,6 +53,10 @@ export interface LessonRepository {
   findByShareId(shareId: string): Promise<StoredLesson | null>;
   /** Sets a share id if the lesson has none yet; returns the effective share id. */
   setShareId(id: string, shareId: string): Promise<string | null>;
+  /** Deletes a lesson only when it belongs to the given visitor. */
+  deleteOwned(id: string, ownerId: string): Promise<boolean>;
+  /** Clears the public share id only when the lesson belongs to the given visitor. */
+  clearShareId(id: string, ownerId: string): Promise<boolean>;
 }
 
 function summarize(lesson: StoredLesson): LessonSummary {
@@ -57,6 +66,7 @@ function summarize(lesson: StoredLesson): LessonSummary {
     title: lesson.scene.title,
     template: lesson.scene.template,
     stepCount: lesson.scene.steps.length,
+    chapterCount: lesson.plan?.chapters.length ?? 0,
     updatedAt: lesson.updatedAt,
     shareId: lesson.shareId ?? null,
   };
@@ -95,6 +105,9 @@ export class MemoryLessonRepository implements LessonRepository {
       positioned: structuredClone(patch.positioned),
       turns: structuredClone(patch.turns),
       updatedAt: patch.updatedAt,
+      ...(Object.prototype.hasOwnProperty.call(patch, "plan")
+        ? { plan: patch.plan ? structuredClone(patch.plan) : patch.plan }
+        : {}),
       ...(patch.sessionId ? { sessionId: patch.sessionId } : {}),
     };
     this.lessons.set(id, updated);
@@ -138,6 +151,20 @@ export class MemoryLessonRepository implements LessonRepository {
     const updated: StoredLesson = { ...existing, shareId };
     this.lessons.set(id, updated);
     return shareId;
+  }
+
+  async deleteOwned(id: string, ownerId: string): Promise<boolean> {
+    const existing = this.lessons.get(id);
+    if (!existing || existing.ownerId !== ownerId) return false;
+    this.lessons.delete(id);
+    return true;
+  }
+
+  async clearShareId(id: string, ownerId: string): Promise<boolean> {
+    const existing = this.lessons.get(id);
+    if (!existing || existing.ownerId !== ownerId) return false;
+    this.lessons.set(id, { ...existing, shareId: null });
+    return true;
   }
 }
 

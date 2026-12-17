@@ -1,4 +1,5 @@
 import type { PositionedScene } from "@/lib/scene/layout";
+import type { LessonPlan } from "./plan";
 
 export type AnswerSection = {
   id: string;
@@ -24,6 +25,7 @@ export type ClientLesson = {
   material?: string | null;
   positioned: PositionedScene;
   turns: LessonTurn[];
+  plan?: LessonPlan | null;
   isExample?: boolean;
   shareId?: string | null;
   cached?: boolean;

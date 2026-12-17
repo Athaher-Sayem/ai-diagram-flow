@@ -165,19 +165,27 @@ describe("topic cache through POST /api/lessons", () => {
     const { events } = await readSse(first);
     expect(events.map((item) => item.event)).toEqual([
       "meta",
+      "plan-ready",
       "scene-ready",
       "answer-plan",
       "answer-done",
       "done",
     ]);
     expect(events[0].data).toMatchObject({ cached: true });
-    expect(events[4].data).toMatchObject({ saved: true, cached: true, diagramFailed: false });
-    expect((events[3].data.sections as Array<{ id: string; body: string }>).map((s) => s.id)).toEqual([
+    const legacyPlan = events[1].data.plan as { chapters: Array<{ id: string; checkpoint: unknown }> };
+    expect(legacyPlan.chapters.map((chapter) => chapter.id)).toEqual([
       "intro",
       "work",
       "wrap-up",
     ]);
-    expect(events[3].data.followUps).toEqual(["What happens when a job fails?"]);
+    expect(legacyPlan.chapters.every((chapter) => chapter.checkpoint === null)).toBe(true);
+    expect(events[5].data).toMatchObject({ saved: true, cached: true, diagramFailed: false });
+    expect((events[4].data.sections as Array<{ id: string; body: string }>).map((s) => s.id)).toEqual([
+      "intro",
+      "work",
+      "wrap-up",
+    ]);
+    expect(events[4].data.followUps).toEqual(["What happens when a job fails?"]);
 
     const firstId = String(events[0].data.lessonId);
     const source = await getLessonRepository().get(firstId);
@@ -220,12 +228,20 @@ describe("topic cache through POST /api/lessons", () => {
     expect(response.status).toBe(200);
     const { events } = await readSse(response);
     expect(events[0].data.cached).toBe(true);
-    expect(events[4].data).toMatchObject({ saved: true, cached: true });
+    expect(events.find((item) => item.event === "done")!.data).toMatchObject({
+      saved: true,
+      cached: true,
+    });
 
     // Only the initial answer is copied; another visitor's follow-up stays private.
     const newId = String(events[0].data.lessonId);
     const copy = await repository.get(newId);
     expect(copy?.ownerId).toBe(OWNER_A);
+    expect(copy?.plan?.chapters.map((chapter) => chapter.id)).toEqual([
+      "intro",
+      "work",
+      "wrap-up",
+    ]);
     expect(copy?.turns).toHaveLength(1);
     expect(copy?.turns[0].question).toBeNull();
 

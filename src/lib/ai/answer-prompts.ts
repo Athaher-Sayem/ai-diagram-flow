@@ -1,4 +1,5 @@
 import type { AnswerPlanSection } from "@/lib/lessons/events";
+import type { LessonPlan } from "@/lib/lessons/plan";
 import type { LessonTurn } from "@/lib/lessons/types";
 import type { Scene } from "@/lib/scene/schema";
 
@@ -35,6 +36,7 @@ export type AnswerPromptInput = {
   /** null when the diagram failed and only a normal written answer is needed. */
   scene: Scene | null;
   plan: AnswerPlanSection[];
+  lessonPlan?: LessonPlan | null;
   question?: string | null;
   previousTurns?: LessonTurn[];
 };
@@ -67,12 +69,37 @@ export function buildAnswerUserPrompt(input: AnswerPromptInput): string {
     );
   }
 
+  if (input.lessonPlan) {
+    parts.push(
+      [
+        "LESSON PLAN (the chapter structure both the diagram and answer follow):",
+        JSON.stringify(input.lessonPlan),
+      ].join("\n"),
+    );
+    parts.push(
+      "Checkpoint questions and answers show what the reader should be able to recall; make sure the prose explains the idea behind each checkpoint without copying it as a quiz. Write each chapter section to match its planned heading and takeaway, cover its planned steps in order with concrete details from their concepts, and honor any new chapter added by a follow-up.",
+    );
+  }
+
   if (input.scene) {
     parts.push(
       [
         "VALIDATED SCENE SCRIPT (the diagram's ground truth):",
         JSON.stringify(input.scene),
       ].join("\n"),
+    );
+    parts.push(
+      [
+        "SECTION PLAN (use these exact ids; each covers the listed step ids):",
+        ...input.plan.map(
+          (section) =>
+            `- [[SECTION:${section.id}]] — heading: "${section.heading}"; steps: ${section.stepIds.join(", ")}`,
+        ),
+      ].join("\n"),
+    );
+  } else if (input.lessonPlan) {
+    parts.push(
+      "The diagram is being built in parallel from the LESSON PLAN above: treat each chapter's planned steps as the diagram's ground truth. Do not say the diagram is missing.",
     );
     parts.push(
       [

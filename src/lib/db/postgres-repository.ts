@@ -1,5 +1,6 @@
 import type { PositionedScene } from "@/lib/scene/layout";
 import type { Scene } from "@/lib/scene/schema";
+import type { LessonPlan } from "@/lib/lessons/plan";
 import type { LessonTurn } from "@/lib/lessons/types";
 import type {
   LessonRepository,
@@ -21,6 +22,7 @@ type LessonRow = {
   scene: unknown;
   positioned: unknown;
   turns: unknown;
+  plan?: unknown;
   session_id: string;
   owner_id: string | null;
   source_example_id: string | null;
@@ -35,6 +37,7 @@ type SummaryRow = {
   title: string | null;
   template: string | null;
   step_count: number | string | null;
+  chapter_count?: number | string | null;
   updated_at: Date | string;
   share_id: string | null;
 };
@@ -57,6 +60,7 @@ function rowToLesson(row: LessonRow): StoredLesson {
     scene: parseJsonColumn<Scene>(row.scene),
     positioned: parseJsonColumn<PositionedScene>(row.positioned),
     turns: parseJsonColumn<LessonTurn[]>(row.turns),
+    plan: row.plan == null ? null : parseJsonColumn<LessonPlan>(row.plan),
     sessionId: row.session_id,
     ownerId: row.owner_id,
     sourceExampleId: row.source_example_id,
@@ -81,13 +85,14 @@ export class PostgresLessonRepository implements LessonRepository {
     await this.sql`
       INSERT INTO lessons (
         id, topic, topic_hash, material, scene, positioned, turns, session_id,
-        owner_id, source_example_id, share_id, created_at, updated_at
+        owner_id, source_example_id, share_id, created_at, updated_at, plan
       ) VALUES (
         ${lesson.id}, ${lesson.topic}, ${lesson.topicHash ?? null}, ${lesson.material},
         ${this.sql.json(lesson.scene as never)}, ${this.sql.json(lesson.positioned as never)},
         ${this.sql.json(lesson.turns as never)}, ${lesson.sessionId},
         ${lesson.ownerId ?? null}, ${lesson.sourceExampleId ?? null}, ${lesson.shareId ?? null},
-        ${lesson.createdAt}::timestamptz, ${lesson.updatedAt}::timestamptz
+        ${lesson.createdAt}::timestamptz, ${lesson.updatedAt}::timestamptz,
+        ${lesson.plan ? this.sql.json(lesson.plan as never) : null}
       )
     `;
   }
@@ -102,16 +107,29 @@ export class PostgresLessonRepository implements LessonRepository {
   async update(id: string, patch: LessonUpdatePatch): Promise<StoredLesson | null> {
     if (!UUID_PATTERN.test(id)) return null;
     await this.ready;
-    const rows = await this.sql<LessonRow[]>`
-      UPDATE lessons SET
-        scene = ${this.sql.json(patch.scene as never)},
-        positioned = ${this.sql.json(patch.positioned as never)},
-        turns = ${this.sql.json(patch.turns as never)},
-        updated_at = ${patch.updatedAt}::timestamptz,
-        session_id = COALESCE(${patch.sessionId ?? null}, session_id)
-      WHERE id = ${id}
-      RETURNING *
-    `;
+    const hasPlan = Object.prototype.hasOwnProperty.call(patch, "plan");
+    const rows = hasPlan
+      ? await this.sql<LessonRow[]>`
+          UPDATE lessons SET
+            scene = ${this.sql.json(patch.scene as never)},
+            plan = ${patch.plan ? this.sql.json(patch.plan as never) : null},
+            positioned = ${this.sql.json(patch.positioned as never)},
+            turns = ${this.sql.json(patch.turns as never)},
+            updated_at = ${patch.updatedAt}::timestamptz,
+            session_id = COALESCE(${patch.sessionId ?? null}, session_id)
+          WHERE id = ${id}
+          RETURNING *
+        `
+      : await this.sql<LessonRow[]>`
+          UPDATE lessons SET
+            scene = ${this.sql.json(patch.scene as never)},
+            positioned = ${this.sql.json(patch.positioned as never)},
+            turns = ${this.sql.json(patch.turns as never)},
+            updated_at = ${patch.updatedAt}::timestamptz,
+            session_id = COALESCE(${patch.sessionId ?? null}, session_id)
+          WHERE id = ${id}
+          RETURNING *
+        `;
     return rows[0] ? rowToLesson(rows[0]) : null;
   }
 
@@ -125,6 +143,7 @@ export class PostgresLessonRepository implements LessonRepository {
         scene->>'title' AS title,
         scene->>'template' AS template,
         COALESCE(jsonb_array_length(scene->'steps'), 0)::int AS step_count,
+        COALESCE(jsonb_array_length(plan->'chapters'), 0)::int AS chapter_count,
         updated_at,
         share_id
       FROM lessons
@@ -138,6 +157,7 @@ export class PostgresLessonRepository implements LessonRepository {
       title: row.title ?? row.topic,
       template: row.template ?? "scene",
       stepCount: Number(row.step_count ?? 0),
+      chapterCount: Number(row.chapter_count ?? 0),
       updatedAt: toIso(row.updated_at),
       shareId: row.share_id,
     }));
@@ -172,5 +192,28 @@ export class PostgresLessonRepository implements LessonRepository {
       RETURNING share_id
     `;
     return rows[0]?.share_id ?? null;
+  }
+
+  async deleteOwned(id: string, ownerId: string): Promise<boolean> {
+    if (!UUID_PATTERN.test(id)) return false;
+    await this.ready;
+    const rows = await this.sql<Array<{ id: string }>>`
+      DELETE FROM lessons
+      WHERE id = ${id} AND owner_id = ${ownerId}
+      RETURNING id
+    `;
+    return rows.length > 0;
+  }
+
+  async clearShareId(id: string, ownerId: string): Promise<boolean> {
+    if (!UUID_PATTERN.test(id)) return false;
+    await this.ready;
+    const rows = await this.sql<Array<{ id: string }>>`
+      UPDATE lessons
+      SET share_id = NULL
+      WHERE id = ${id} AND owner_id = ${ownerId}
+      RETURNING id
+    `;
+    return rows.length > 0;
   }
 }

@@ -5,6 +5,7 @@ import { PostgresLessonRepository } from "@/lib/db/postgres-repository";
 import type { StoredLesson } from "@/lib/lessons/store";
 import type { PositionedScene } from "@/lib/scene/layout";
 import { TINY_POSITIONED, TINY_SCENE } from "../fixtures/positioned-scene";
+import { makeValidPlan } from "../fixtures/lesson-plan";
 
 type RecordedCall = { kind: "query" | "unsafe"; text: string; values: unknown[] };
 
@@ -14,6 +15,8 @@ function fakeSql() {
     lessonRows: [] as unknown[],
     summaryRows: [] as unknown[],
     shareRows: [] as Array<{ share_id: string | null }>,
+    deleteRows: [] as unknown[],
+    clearShareRows: [] as unknown[],
     failNextUnsafe: false,
   };
 
@@ -27,6 +30,8 @@ function fakeSql() {
     if (text.includes("WHERE topic_hash")) return Promise.resolve(state.lessonRows);
     if (text.includes("WHERE share_id")) return Promise.resolve(state.lessonRows);
     if (text.includes("SET share_id = COALESCE")) return Promise.resolve(state.shareRows);
+    if (text.startsWith("DELETE FROM lessons WHERE id")) return Promise.resolve(state.deleteRows);
+    if (text.startsWith("UPDATE lessons SET share_id = NULL")) return Promise.resolve(state.clearShareRows);
     return Promise.resolve([]);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
   }) as any;
@@ -118,13 +123,16 @@ describe("PostgresLessonRepository", () => {
 
     const repo = new PostgresLessonRepository(fake.sql);
     await repo.insert(record());
-    expect(fake.unsafeCalls()).toHaveLength(5);
+    expect(fake.unsafeCalls()).toHaveLength(6);
     expect(fake.unsafeCalls().map((call) => call.text.split(" ")[0])).toContain("CREATE");
+    expect(fake.unsafeCalls().some((call) => call.text.includes("ADD COLUMN IF NOT EXISTS plan"))).toBe(
+      true,
+    );
 
     // A third instance reuses the already-created schema.
     const again = new PostgresLessonRepository(fake.sql);
     await again.insert(record());
-    expect(fake.unsafeCalls()).toHaveLength(5);
+    expect(fake.unsafeCalls()).toHaveLength(6);
   });
 
   it("inserts JSON columns through sql.json and keeps null optional fields", async () => {
@@ -243,6 +251,7 @@ describe("PostgresLessonRepository", () => {
         title: null,
         template: "architecture",
         step_count: "6",
+        chapter_count: "4",
         updated_at: new Date("2026-01-05T00:00:00.000Z"),
         share_id: null,
       },
@@ -252,6 +261,7 @@ describe("PostgresLessonRepository", () => {
         title: "Another title",
         template: null,
         step_count: null,
+        chapter_count: null,
         updated_at: "2026-01-04T00:00:00.000Z",
         share_id: "share-x",
       },
@@ -266,6 +276,7 @@ describe("PostgresLessonRepository", () => {
         title: "How a tiny test queue works",
         template: "architecture",
         stepCount: 6,
+        chapterCount: 4,
         updatedAt: "2026-01-05T00:00:00.000Z",
         shareId: null,
       },
@@ -275,6 +286,7 @@ describe("PostgresLessonRepository", () => {
         title: "Another title",
         template: "scene",
         stepCount: 0,
+        chapterCount: 0,
         updatedAt: "2026-01-04T00:00:00.000Z",
         shareId: "share-x",
       },
@@ -304,6 +316,88 @@ describe("PostgresLessonRepository", () => {
     expect(await repo.findByTopicHash("missing")).toBeNull();
     expect(await repo.findByShareId("missing")).toBeNull();
     expect(await repo.setShareId(record().id, "candidate")).toBeNull();
+  });
+
+  it("persists lesson plans, overwrites or preserves them on update, and parses plan rows", async () => {
+    const fake = fakeSql();
+    const plan = makeValidPlan();
+    const repo = new PostgresLessonRepository(fake.sql);
+
+    const lessonWithPlan = { ...record(), plan };
+    await repo.insert(lessonWithPlan);
+    const [insert] = fake.queries("INSERT INTO lessons");
+    expect(insert.text).toContain("plan");
+    expect(
+      insert.values.some(
+        (value) =>
+          Boolean(value) &&
+          typeof value === "object" &&
+          "__jsonb" in (value as object) &&
+          JSON.stringify((value as { __jsonb: unknown }).__jsonb) === JSON.stringify(plan),
+      ),
+    ).toBe(true);
+
+    fake.state.lessonRows = [row({ plan: JSON.stringify(plan), updated_at: "2026-02-01T00:00:00.000Z" })];
+    const withPlan = await repo.get(record().id);
+    expect(withPlan?.plan).toEqual(plan);
+
+    fake.state.lessonRows = [row({ plan: null })];
+    expect((await repo.get(record().id))?.plan).toBeNull();
+
+    await repo.update(record().id, {
+      scene: record().scene,
+      positioned: record().positioned,
+      turns: record().turns,
+      updatedAt: "2026-02-02T00:00:00.000Z",
+      plan,
+    });
+    const updates = fake.queries("UPDATE lessons SET scene");
+    expect(updates[updates.length - 1].text).toContain("plan =");
+    expect(
+      updates[updates.length - 1].values.some(
+        (value) =>
+          Boolean(value) &&
+          typeof value === "object" &&
+          "__jsonb" in (value as object) &&
+          JSON.stringify((value as { __jsonb: unknown }).__jsonb) === JSON.stringify(plan),
+      ),
+    ).toBe(true);
+
+    await repo.update(record().id, {
+      scene: record().scene,
+      positioned: record().positioned,
+      turns: record().turns,
+      updatedAt: "2026-02-03T00:00:00.000Z",
+    });
+    const latest = fake.queries("UPDATE lessons SET scene");
+    expect(latest[latest.length - 1].text).not.toContain("plan =");
+  });
+
+  it("deletes lessons and clears share ids only for the owner", async () => {
+    const fake = fakeSql();
+    const repo = new PostgresLessonRepository(fake.sql);
+    await repo.insert(record());
+
+    fake.state.deleteRows = [{ id: record().id }];
+    expect(await repo.deleteOwned(record().id, "owner-1")).toBe(true);
+    const [deleteQuery] = fake.queries("DELETE FROM lessons WHERE id");
+    expect(deleteQuery.text).toMatch(/owner_id/);
+    expect(deleteQuery.values).toEqual([record().id, "owner-1"]);
+
+    fake.state.deleteRows = [];
+    expect(await repo.deleteOwned(record().id, "other")).toBe(false);
+
+    fake.state.clearShareRows = [{ id: record().id }];
+    expect(await repo.clearShareId(record().id, "owner-1")).toBe(true);
+    const [clearQuery] = fake.queries("UPDATE lessons SET share_id = NULL");
+    expect(clearQuery.values).toEqual([record().id, "owner-1"]);
+    fake.state.clearShareRows = [];
+    expect(await repo.clearShareId(record().id, "other")).toBe(false);
+
+    const before = fake.calls.length;
+    expect(await repo.deleteOwned("example-redis", "owner-1")).toBe(false);
+    expect(await repo.clearShareId("example-redis", "owner-1")).toBe(false);
+    expect(fake.calls.length).toBe(before);
   });
 
   it("getSql returns null when DATABASE_URL is not configured", () => {

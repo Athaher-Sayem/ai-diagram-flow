@@ -1,4 +1,5 @@
 import type { AnswerPlanSection } from "@/lib/lessons/events";
+import type { LessonPlan } from "@/lib/lessons/plan";
 import type { AnswerSection, LessonTurn } from "@/lib/lessons/types";
 import type { Scene } from "@/lib/scene/schema";
 import { createSectionStreamParser, type SectionDelta } from "./answer-parser";
@@ -21,6 +22,8 @@ export type GenerateAnswerOptions = {
   /** null when the diagram failed and the written answer streams on its own. */
   scene: Scene | null;
   plan: AnswerPlanSection[];
+  /** Full outline plan when available; enriches the prompt with chapters/takeaways/checkpoints. */
+  lessonPlan?: LessonPlan | null;
   question?: string | null;
   previousTurns?: LessonTurn[];
   timeoutMs?: number;
@@ -87,6 +90,7 @@ export async function generateAnswer(options: GenerateAnswerOptions): Promise<An
     material,
     scene,
     plan,
+    lessonPlan,
     question,
     previousTurns,
     timeoutMs = DEFAULT_ANSWER_TIMEOUT_MS,
@@ -119,6 +123,7 @@ export async function generateAnswer(options: GenerateAnswerOptions): Promise<An
     material,
     scene: scene ?? null,
     plan,
+    lessonPlan: lessonPlan ?? null,
     question,
     previousTurns,
   });

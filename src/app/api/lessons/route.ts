@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { getProvider } from "@/lib/ai";
 import { generateAnswer } from "@/lib/ai/answer-generator";
+import { generateLessonPlan } from "@/lib/ai/plan-generator";
 import { LlmProviderError } from "@/lib/ai/provider";
 import { generateValidatedScene } from "@/lib/ai/scene-generator";
-import { buildAnswerPlan } from "@/lib/answers/plan";
 import {
   readCachedLesson,
   toCachedContent,
@@ -14,10 +14,16 @@ import { checkScopeRateLimit, rateLimitResponse } from "@/lib/http/rate-limit";
 import { createSseResponse } from "@/lib/http/sse-response";
 import type { LessonEventMap, LessonEventName } from "@/lib/lessons/events";
 import { parseLessonRequest } from "@/lib/lessons/input";
+import {
+  buildLegacyLessonPlan,
+  lessonPlanAnswerSections,
+  type LessonPlan,
+} from "@/lib/lessons/plan";
 import { getLessonRepository, type StoredLesson } from "@/lib/lessons/store";
 import { computeTopicHash } from "@/lib/lessons/topic-hash";
 import type { LessonTurn } from "@/lib/lessons/types";
 import { resolveVisitor, visitorCookieHeader } from "@/lib/lessons/visitor";
+import type { PositionedScene } from "@/lib/scene/layout";
 import type { Scene } from "@/lib/scene/schema";
 
 export const runtime = "nodejs";
@@ -42,11 +48,11 @@ function cloneInitialTurn(turn: LessonTurn, timestamp: string): LessonTurn {
 
 /**
  * POST /api/lessons
- * Body: { input: string } — a topic or pasted study material.
- * Streams real progress, the validated scene, the written answer, and saves
- * the finished lesson for follow-ups. Repeated topics are served from the
- * topic cache (or the saved database copy) without calling the AI provider.
- * The API key never leaves the server.
+ * Body: { input: string, template?: "auto" | Template }.
+ * Outline-first pipeline: a validated lesson plan (chapters, checkpoints, step
+ * skeleton, template) is emitted first, then scene generation and the written
+ * answer run in parallel from that plan. Repeated topics are served from the
+ * topic cache / saved database copy without calling the provider.
  */
 export async function POST(request: Request): Promise<Response> {
   const visitor = resolveVisitor(request);
@@ -71,13 +77,13 @@ export async function POST(request: Request): Promise<Response> {
   if (!parsed.ok) {
     return jsonError(400, { code: parsed.code, message: parsed.message });
   }
-  const { input } = parsed;
+  const { input, template } = parsed;
 
   const limit = await checkScopeRateLimit("generate", request, visitor.visitorId);
   if (!limit.allowed) return rateLimitResponse(limit, { "Set-Cookie": cookie });
 
   const repository = getLessonRepository();
-  const topicHash = computeTopicHash(input);
+  const topicHash = computeTopicHash(input, template);
   const lessonId = randomUUID();
   const sessionId = `ses_${randomUUID().replace(/-/g, "")}`;
   const sseOptions = { headers: { "Set-Cookie": cookie } };
@@ -113,7 +119,13 @@ export async function POST(request: Request): Promise<Response> {
         emitRaw(event, data);
       };
 
+      const effectivePlan =
+        content.plan ??
+        buildLegacyLessonPlan({ scene: content.scene, turns: content.turns });
+      const planSections = lessonPlanAnswerSections(effectivePlan);
+
       send("meta", { lessonId, cached: true });
+      send("plan-ready", { plan: effectivePlan });
       send("scene-ready", {
         lessonId,
         scene: content.scene,
@@ -126,14 +138,7 @@ export async function POST(request: Request): Promise<Response> {
       const sections = turns[0]?.sections ?? [];
       const followUps = turns[0]?.followUps ?? [];
 
-      send("answer-plan", {
-        turnIndex: 0,
-        sections: sections.map((section) => ({
-          id: section.id,
-          heading: section.heading,
-          stepIds: section.stepIds,
-        })),
-      });
+      send("answer-plan", { turnIndex: 0, sections: planSections });
       send("answer-done", { turnIndex: 0, followUps, sections });
 
       let saved = false;
@@ -148,6 +153,7 @@ export async function POST(request: Request): Promise<Response> {
           scene: content.scene,
           positioned: content.positioned,
           turns,
+          plan: effectivePlan,
           sessionId,
           createdAt: timestamp,
           updatedAt: timestamp,
@@ -193,69 +199,101 @@ export async function POST(request: Request): Promise<Response> {
       return;
     }
 
-    const sceneOutcome = await generateValidatedScene({
+    const planOutcome = await generateLessonPlan({
       provider,
       input,
+      templateOverride: template,
       sessionId,
       signal: request.signal,
       onProgress: (event) => send("progress", event),
     });
 
-    if (!sceneOutcome.ok && sceneOutcome.reason === "aborted") return;
+    if (!planOutcome.ok && planOutcome.reason === "aborted") return;
 
-    if (!sceneOutcome.ok && sceneOutcome.reason === "provider") {
+    if (!planOutcome.ok && planOutcome.reason === "provider") {
       send("error", {
         scope: "generation",
-        message: sceneOutcome.message,
-        code: sceneOutcome.code,
-        retryable: transientCode(sceneOutcome.code),
+        message: planOutcome.message,
+        code: planOutcome.code,
+        retryable: transientCode(planOutcome.code),
       });
       send("done", { lessonId, saved: false });
       return;
     }
 
-    let scene: Scene | null = null;
-    let diagramError: string | null = null;
-    let sceneForAnswer: Scene | null = null;
-    let plan = [{ id: "answer", heading: "Answer", stepIds: [] as string[] }];
-
-    if (sceneOutcome.ok) {
-      scene = sceneOutcome.scene;
-      sceneForAnswer = sceneOutcome.scene;
-      plan = buildAnswerPlan(scene);
-      send("scene-ready", {
-        lessonId,
-        scene,
-        positioned: sceneOutcome.positioned,
+    if (!planOutcome.ok) {
+      send("error", {
+        scope: "generation",
+        message:
+          "The lesson plan did not pass validation after 3 attempts. Please try again with a slightly narrower topic.",
+        code: "plan_validation",
+        retryable: true,
       });
-    } else if (!sceneOutcome.ok) {
-      diagramError = `${sceneOutcome.message} The diagram was not shown so a broken animation never plays.`;
-      send("diagram-error", { message: diagramError });
+      send("done", { lessonId, saved: false });
+      return;
     }
 
+    const plan: LessonPlan = planOutcome.plan;
+    const planSections = lessonPlanAnswerSections(plan);
+
+    send("plan-ready", { plan });
+    send("answer-plan", { turnIndex: 0, sections: planSections });
     send("progress", {
       stage: "answering",
-      message: scene ? "Writing the written answer" : "Writing the written answer instead",
+      message: "Writing the chapters while the scene is drawn",
     });
-    send("answer-plan", { turnIndex: 0, sections: plan });
 
-    const answerOutcome = await generateAnswer({
+    let scene: Scene | null = null;
+    let scenePositioned: PositionedScene | null = null;
+    let diagramError: string | null = null;
+
+    const sceneTask = generateValidatedScene({
+      provider,
+      input,
+      sessionId,
+      signal: request.signal,
+      plan,
+      onProgress: (event) => send("progress", event),
+    }).then((outcome) => {
+      if (outcome.ok) {
+        scene = outcome.scene;
+        scenePositioned = outcome.positioned;
+        send("scene-ready", {
+          lessonId,
+          scene: outcome.scene,
+          positioned: outcome.positioned,
+        });
+      } else if (outcome.reason !== "aborted") {
+        diagramError =
+          outcome.reason === "validation"
+            ? `${outcome.message} The diagram was not shown so a broken animation never plays.`
+            : `${outcome.message} The written answer is still shown without a diagram.`;
+        send("diagram-error", { message: diagramError });
+      }
+      return outcome;
+    });
+
+    const answerTask = generateAnswer({
       provider,
       sessionId,
       signal: request.signal,
       mode: "initial",
       topic: input.topic,
       material: input.material ?? null,
-      scene: sceneForAnswer,
-      plan,
+      scene: null,
+      plan: planSections,
+      lessonPlan: plan,
       onDelta: (sectionId, delta) => {
         send("answer-delta", { turnIndex: 0, sectionId, delta });
       },
     });
 
-    if (!answerOutcome.ok && answerOutcome.reason === "aborted") return;
+    const [, answerOutcome] = await Promise.all([sceneTask, answerTask]);
+
+    if (request.signal.aborted) return;
 
     if (!answerOutcome.ok) {
+      if (answerOutcome.reason === "aborted") return;
       send("error", {
         scope: "answer",
         message: answerOutcome.message,
@@ -276,15 +314,18 @@ export async function POST(request: Request): Promise<Response> {
     };
 
     let saved = false;
-    if (scene && sceneOutcome.ok) {
+    if (scene && scenePositioned) {
+      const sceneToSave = scene;
+      const positionedToSave = scenePositioned;
       const record: StoredLesson = {
         id: lessonId,
         topic: input.topic,
         topicHash,
         material: input.material ?? null,
-        scene,
-        positioned: sceneOutcome.positioned,
+        scene: sceneToSave,
+        positioned: positionedToSave,
         turns: [turn],
+        plan,
         sessionId,
         createdAt: timestamp,
         updatedAt: timestamp,
@@ -302,9 +343,10 @@ export async function POST(request: Request): Promise<Response> {
       await writeCachedLesson(topicHash, {
         topic: input.topic,
         material: input.material ?? null,
-        scene,
-        positioned: sceneOutcome.positioned,
+        scene: sceneToSave,
+        positioned: positionedToSave,
         turns: [turn],
+        plan,
       });
     }
 

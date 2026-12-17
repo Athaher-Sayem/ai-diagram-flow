@@ -5,6 +5,7 @@ import { aiModelScene } from "@/lib/scene/storyboards/ai-model";
 import { redisLayoutOverride, redisScene } from "@/lib/scene/storyboards/redis";
 import { websocketScene } from "@/lib/scene/storyboards/websocket";
 import { EXAMPLE_TURNS } from "./exampleAnswers";
+import { buildExamplePlan } from "./examplePlans";
 import type { ExampleLesson } from "./types";
 
 let cachedExamples: Promise<ExampleLesson[]> | null = null;
@@ -29,6 +30,11 @@ async function buildExamples(): Promise<ExampleLesson[]> {
       topic: topic.title,
       positioned: positioned[topic.id],
       turns: structuredClone(EXAMPLE_TURNS[topic.id]),
+      plan: buildExamplePlan(
+        topic.id,
+        positioned[topic.id],
+        structuredClone(EXAMPLE_TURNS[topic.id]),
+      ),
       isExample: true,
       saved: false,
       material: null,
@@ -45,4 +51,14 @@ export function getExampleLessons(): Promise<ExampleLesson[]> {
 export async function getExampleLessonById(lessonId: string): Promise<ExampleLesson | null> {
   const examples = await getExampleLessons();
   return examples.find((example) => example.lesson.id === lessonId) ?? null;
+}
+
+/** Resolves an example route slug ("redis", "websocket", "ai-model"). */
+export async function getExampleLessonBySlug(slug: string): Promise<ExampleLesson | null> {
+  const examples = await getExampleLessons();
+  return (
+    examples.find(
+      (example) => example.exampleId === slug || example.lesson.id === `example-${slug}`,
+    ) ?? null
+  );
 }

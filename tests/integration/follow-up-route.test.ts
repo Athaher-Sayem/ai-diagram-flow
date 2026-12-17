@@ -16,9 +16,37 @@ import type { LessonTurn } from "@/lib/lessons/types";
 import { readCookie, VISITOR_COOKIE } from "@/lib/lessons/visitor";
 import { layoutScene, type PositionedScene } from "@/lib/scene/layout";
 import type { Scene } from "@/lib/scene/schema";
-import { redisScene } from "@/lib/scene/storyboards/redis";
 import { validateScene } from "@/lib/scene/validate";
 import { makeValidScene } from "../fixtures/scenes";
+import { makeChapter } from "../fixtures/lesson-plan";
+
+const NO_CHANGE_REPLY: MockReply = {
+  kind: "json",
+  content: JSON.stringify({ needsSceneChange: false, chapter: null }),
+};
+
+function retryChapter() {
+  return makeChapter(
+    "retry",
+    [
+      {
+        id: "s7",
+        title: "Retry a failed job",
+        concept: "A failed job waits briefly and then moves back to the queue for another try.",
+        craft: { visual: null, code: true },
+        isFailure: false,
+      },
+    ],
+    { heading: "Retry later" },
+  );
+}
+
+function retryChangeReply(): MockReply {
+  return {
+    kind: "json",
+    content: JSON.stringify({ needsSceneChange: true, chapter: retryChapter() }),
+  };
+}
 
 type MockReply =
   | { kind: "json"; status?: number; content?: string; body?: unknown }
@@ -214,6 +242,7 @@ describe("POST /api/lessons/:id/follow-up", () => {
     const followUp =
       "How are failed jobs retried without blocking new jobs?";
     replies = [
+      retryChangeReply(),
       { kind: "json", content: JSON.stringify(revised) },
       {
         kind: "sse",
@@ -230,13 +259,28 @@ describe("POST /api/lessons/:id/follow-up", () => {
 
     expect(events[0]).toEqual({ event: "meta", data: { lessonId: "lesson-1", cached: false } });
     const names = events.map((item) => item.event);
+    expect(names).toContain("plan-ready");
     expect(names).toContain("scene-ready");
     expect(names).toContain("answer-plan");
     expect(names).toContain("answer-done");
     expect(names[names.length - 1]).toBe("done");
+    // A follow-up-added chapter is announced before the revised scene.
+    expect(names.indexOf("plan-ready")).toBeLessThan(names.indexOf("scene-ready"));
+    const planReady = events.find((item) => item.event === "plan-ready")!.data;
+    expect((planReady.plan as { chapters: Array<{ id: string }> }).chapters.map((c) => c.id)).toEqual([
+      "accept",
+      "work",
+      "failure",
+      "wrap-up",
+      "retry",
+    ]);
 
     const stages = events.filter((item) => item.event === "progress").map((item) => item.data.stage);
-    expect(stages).toEqual(["planning", "building", "checking", "laying-out", "answering"]);
+    expect(stages).toContain("planning");
+    expect(stages).toContain("building");
+    expect(stages).toContain("checking");
+    expect(stages).toContain("laying-out");
+    expect(stages).toContain("answering");
 
     const ready = events.find((item) => item.event === "scene-ready")!.data;
     expect((ready.scene as { steps: unknown[] }).steps).toHaveLength(7);
@@ -272,30 +316,40 @@ describe("POST /api/lessons/:id/follow-up", () => {
       diagramFailed: false,
     });
 
-    expect(requests).toHaveLength(2);
+    expect(requests).toHaveLength(3);
     expect(requests[0].body?.stream).toBe(false);
     expect(requests[0].headers["x-opencode-session"]).toBe("ses_stored_1");
-    expect(requests[0].body?.messages?.[0].content).toContain("REVISION MODE");
-    expect(requests[0].body?.messages?.[1].content).toContain("Current validated scene JSON");
+    expect(requests[0].body?.messages?.[0].content).toContain("follow-up");
     expect(requests[0].body?.messages?.[1].content).toContain(followUp);
-    expect(requests[1].body?.stream).toBe(true);
-    expect(requests[1].body?.messages?.[1].content).toContain("PREVIOUS EXPLANATION");
-    expect(requests[1].body?.messages?.[1].content).toContain("Body for accept.");
-    expect(requests[1].body?.messages?.[1].content).toContain(`THE READER'S FOLLOW-UP QUESTION:\n${followUp}`);
+    expect(requests[1].body?.stream).toBe(false);
+    expect(requests[1].body?.messages?.[0].content).toContain("REVISION MODE");
+    expect(requests[1].body?.messages?.[1].content).toContain("Current validated scene JSON");
+    expect(requests[1].body?.messages?.[1].content).toContain(followUp);
+    expect(requests[2].body?.stream).toBe(true);
+    expect(requests[2].body?.messages?.[1].content).toContain("PREVIOUS EXPLANATION");
+    expect(requests[2].body?.messages?.[1].content).toContain("Body for accept.");
+    expect(requests[2].body?.messages?.[1].content).toContain(`THE READER'S FOLLOW-UP QUESTION:\n${followUp}`);
 
     const saved = await getLessonRepository().get("lesson-1");
     expect(saved?.scene.steps).toHaveLength(7);
     expect(saved?.scene.steps[6].id).toBe("s7");
+    expect(saved?.plan?.chapters.map((chapter) => chapter.id)).toEqual([
+      "accept",
+      "work",
+      "failure",
+      "wrap-up",
+      "retry",
+    ]);
     expect(saved?.turns).toHaveLength(2);
     expect(saved?.turns[1].question).toBe(followUp);
     expect(saved?.turns[1].sections[0].id).toBe("wrap-up");
     expect(saved?.turns[0]).toEqual(baseTurn);
   });
 
-  it("keeps the scene unchanged when the revision needs no new steps and still saves the answer", async () => {
+  it("skips the scene revision call when no new steps are needed and still saves the answer", async () => {
     await seedLesson("lesson-2", baseScene, basePositioned, [baseTurn]);
     replies = [
-      { kind: "json", content: JSON.stringify(baseScene) },
+      NO_CHANGE_REPLY,
       {
         kind: "sse",
         chunks: [
@@ -311,20 +365,34 @@ describe("POST /api/lessons/:id/follow-up", () => {
     const { events } = await readSse(response);
     const names = events.map((item) => item.event);
     expect(names).not.toContain("scene-ready");
+    expect(names).not.toContain("plan-ready");
     expect(names).toContain("answer-plan");
     expect(events[events.length - 1].data).toMatchObject({ saved: true });
+    // Fast path: only the follow-up planner JSON call and the streaming answer.
     expect(requests).toHaveLength(2);
+    expect(requests[0].body?.stream).toBe(false);
+    expect(requests[1].body?.stream).toBe(true);
+    const progressMessages = events
+      .filter((item) => item.event === "progress")
+      .map((item) => String(item.data.message));
+    expect(progressMessages).toContain("Answering with the current scene");
 
     const saved = await getLessonRepository().get("lesson-2");
     expect(saved?.scene).toEqual(baseScene);
     expect(saved?.turns).toHaveLength(2);
     expect(saved?.turns[1].sections[0]).toMatchObject({ id: "work", heading: "Worker loads the row" });
     expect(saved?.turns[1].followUps).toEqual(["How is the row locked?"]);
+    expect(saved?.plan?.chapters.map((chapter) => chapter.id)).toEqual([
+      "accept",
+      "work",
+      "failure",
+      "wrap-up",
+    ]);
   });
 
   it("creates a derived saved lesson when a follow-up starts from a hand-built example", async () => {
     replies = [
-      { kind: "json", content: JSON.stringify(redisScene) },
+      NO_CHANGE_REPLY,
       {
         kind: "sse",
         chunks: [
@@ -361,6 +429,7 @@ describe("POST /api/lessons/:id/follow-up", () => {
     expect(saved?.turns).toHaveLength(2);
     expect(saved?.turns[0].question).toBeNull();
     expect(saved?.turns[0].sections.length).toBe(6);
+    expect(saved?.plan?.chapters.length).toBe(6);
     expect(saved?.turns[1].question).toBe("Why does Redis need a URL?");
     expect(saved?.sourceExampleId).toBe("example-redis");
     expect(await getLessonRepository().get("example-redis")).toBeNull();
@@ -375,6 +444,7 @@ describe("POST /api/lessons/:id/follow-up", () => {
     await seedLesson("lesson-3", baseScene, basePositioned, [baseTurn]);
     const dropped = droppedStepRevision(baseScene);
     replies = [
+      retryChangeReply(),
       { kind: "json", content: JSON.stringify(dropped) },
       { kind: "json", content: JSON.stringify(dropped) },
       { kind: "json", content: JSON.stringify(dropped) },
@@ -393,6 +463,7 @@ describe("POST /api/lessons/:id/follow-up", () => {
     const { events } = await readSse(response);
     const names = events.map((item) => item.event);
     expect(names).not.toContain("scene-ready");
+    expect(names).not.toContain("plan-ready");
     expect(names).toContain("answer-plan");
     const progressMessages = events
       .filter((item) => item.event === "progress")
@@ -400,9 +471,15 @@ describe("POST /api/lessons/:id/follow-up", () => {
     expect(progressMessages).toContain("Answering with the current scene");
     expect(events[events.length - 1].data).toMatchObject({ saved: true });
 
-    expect(requests).toHaveLength(4);
+    expect(requests).toHaveLength(5);
     const saved = await getLessonRepository().get("lesson-3");
     expect(saved?.scene).toEqual(baseScene);
+    expect(saved?.plan?.chapters.map((chapter) => chapter.id)).toEqual([
+      "accept",
+      "work",
+      "failure",
+      "wrap-up",
+    ]);
     expect(saved?.turns).toHaveLength(2);
     expect(saved?.turns[1].sections[0].id).toBe("work");
   });
@@ -410,6 +487,7 @@ describe("POST /api/lessons/:id/follow-up", () => {
   it("reports a provider failure on revision and leaves the lesson untouched", async () => {
     await seedLesson("lesson-4", baseScene, basePositioned, [baseTurn]);
     replies = [
+      retryChangeReply(),
       { kind: "json", status: 401, body: { error: { message: "invalid api key test-key" } } },
     ];
 
@@ -422,7 +500,7 @@ describe("POST /api/lessons/:id/follow-up", () => {
     const error = events.find((item) => item.event === "error")!.data;
     expect(error).toMatchObject({ scope: "generation", code: "auth", retryable: false });
     expect(events[events.length - 1].data).toMatchObject({ saved: false });
-    expect(requests).toHaveLength(1);
+    expect(requests).toHaveLength(2);
 
     const saved = await getLessonRepository().get("lesson-4");
     expect(saved?.turns).toHaveLength(1);

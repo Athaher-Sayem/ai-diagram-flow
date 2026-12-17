@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { getLessonRepository } from "@/lib/lessons/store";
-import { isUuid } from "@/lib/lessons/visitor";
+import { isUuid, resolveVisitor } from "@/lib/lessons/visitor";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -81,4 +81,47 @@ export async function POST(_request: Request, context: RouteContext): Promise<Re
     { error: { code: "share_failed", message: "Could not create a share link right now." } },
     { status: 500, headers },
   );
+}
+
+/**
+ * DELETE /api/lessons/:id/share
+ * Revokes the public share link for a lesson owned by the visitor cookie. The
+ * lesson itself stays in the owner's library; the old share URL returns 404.
+ */
+export async function DELETE(request: Request, context: RouteContext): Promise<Response> {
+  const { id } = await context.params;
+  if (!isUuid(id)) {
+    return Response.json(
+      { error: { code: "not_found", message: "This lesson was not found." } },
+      { status: 404, headers },
+    );
+  }
+
+  const visitor = resolveVisitor(request);
+  if (visitor.isNew) {
+    return Response.json(
+      { error: { code: "not_found", message: "This lesson was not found." } },
+      { status: 404, headers },
+    );
+  }
+
+  try {
+    const cleared = await getLessonRepository().clearShareId(id, visitor.visitorId);
+    if (!cleared) {
+      return Response.json(
+        { error: { code: "not_found", message: "This lesson was not found." } },
+        { status: 404, headers },
+      );
+    }
+    return new Response(null, { status: 204, headers });
+  } catch (error) {
+    console.error(
+      "[share] could not revoke share id:",
+      error instanceof Error ? error.name : "unknown",
+    );
+    return Response.json(
+      { error: { code: "share_failed", message: "Could not revoke this share link right now." } },
+      { status: 500, headers },
+    );
+  }
 }

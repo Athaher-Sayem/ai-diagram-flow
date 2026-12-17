@@ -18,6 +18,7 @@ const SCHEMA_STATEMENTS = [
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()
   )`,
+  `ALTER TABLE lessons ADD COLUMN IF NOT EXISTS plan jsonb`,
   `CREATE INDEX IF NOT EXISTS lessons_owner_updated_idx ON lessons (owner_id, updated_at DESC)`,
   `CREATE INDEX IF NOT EXISTS lessons_topic_hash_updated_idx ON lessons (topic_hash, updated_at DESC)`,
   `CREATE INDEX IF NOT EXISTS lessons_share_id_idx ON lessons (share_id)`,
