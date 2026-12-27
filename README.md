@@ -4,7 +4,7 @@ Type any topic or paste study material. Theater Mode plans a chapter outline fir
 
 - **Live site:** <https://ai-diagram-flow.vercel.app>
 - **Repository:** <https://github.com/Athaher-Sayem/ai-diagram-flow>
-- **Product brief:** `Master prompt theater-mode visual learning website.md`
+- **Product brief:** [`docs/product-brief.md`](docs/product-brief.md)
 
 ## What it does
 
@@ -19,6 +19,7 @@ Type any topic or paste study material. Theater Mode plans a chapter outline fir
 - **Saved lessons, library and share links** — lessons are stored in PostgreSQL, listed in an anonymous per-visitor `/library` with reopen, copy/create share link, revoke link and delete (inline confirmation) actions, and shareable as public read-only `/s/:shareId` pages. Old saved lessons and share links created before plans existed still load via the legacy plan adapter.
 - **Repeated topics skip the AI** — a normalized topic/material/template hash is checked in Redis (or the in-memory store) first and then in PostgreSQL. A cache hit is saved for the current visitor and streams the plan, scene and answer instantly with `cached: true`.
 - **Rate limiting** — fixed-window limits per IP/visitor on lesson generation and follow-ups (429 with `Retry-After`).
+- **Daily AI limit** — at most `AI_DAILY_LIMIT` new lessons and follow-ups per UTC day for all visitors together, counted in PostgreSQL. This caps AI requests even without Redis, where the per-visitor limits are kept separately by each server. If the count cannot be read, new AI work stops.
 
 ## Stack
 
@@ -109,6 +110,7 @@ All secrets are server-only — nothing is prefixed with `NEXT_PUBLIC_`.
 | `DATABASE_URL` | recommended | PostgreSQL URL. Without it lessons live in memory and reset on restart |
 | `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` | optional | Upstash REST Redis (selected first) |
 | `REDIS_URL` | optional | Standard Redis (`redis://` / `rediss://`), e.g. local `redis:7-alpine` |
+| `AI_DAILY_LIMIT` | optional | New lessons and follow-ups per day, all visitors together (100). One lesson makes several AI calls |
 | `RATE_LIMIT_*` | optional | `RATE_LIMIT_GENERATE_MAX` (15), `RATE_LIMIT_GENERATE_WINDOW_SECONDS` (600), `RATE_LIMIT_FOLLOWUP_MAX` (30), `RATE_LIMIT_FOLLOWUP_WINDOW_SECONDS` (600) |
 
 Store selection:
@@ -183,3 +185,7 @@ tests/                    unit/, integration/, e2e/, fixtures/
 - Redis Marketplace provisioning on Vercel required an interactive browser terms acceptance, so the deployed site uses the PostgreSQL `topic_hash` fallback for repeat topics. The Redis adapters are implemented and verified against a real Redis server locally and activate as soon as `UPSTASH_REDIS_REST_URL`/`UPSTASH_REDIS_REST_TOKEN` or `REDIS_URL` are present in the deployment environment.
 - Share links remain public read-only until revoked; revoking returns 404 for the old URL while the lesson stays in the owner's library.
 - No login, payments, or file upload.
+
+## Licence
+
+[MIT](LICENSE).

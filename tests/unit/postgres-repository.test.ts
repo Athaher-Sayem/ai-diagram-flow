@@ -123,7 +123,7 @@ describe("PostgresLessonRepository", () => {
 
     const repo = new PostgresLessonRepository(fake.sql);
     await repo.insert(record());
-    expect(fake.unsafeCalls()).toHaveLength(6);
+    expect(fake.unsafeCalls()).toHaveLength(7);
     expect(fake.unsafeCalls().map((call) => call.text.split(" ")[0])).toContain("CREATE");
     expect(fake.unsafeCalls().some((call) => call.text.includes("ADD COLUMN IF NOT EXISTS plan"))).toBe(
       true,
@@ -132,7 +132,7 @@ describe("PostgresLessonRepository", () => {
     // A third instance reuses the already-created schema.
     const again = new PostgresLessonRepository(fake.sql);
     await again.insert(record());
-    expect(fake.unsafeCalls()).toHaveLength(6);
+    expect(fake.unsafeCalls()).toHaveLength(7);
   });
 
   it("inserts JSON columns through sql.json and keeps null optional fields", async () => {

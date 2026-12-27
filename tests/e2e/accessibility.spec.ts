@@ -119,6 +119,15 @@ test.describe("keyboard-only and reduced motion", () => {
     await expect(flow).toBeVisible();
     await expect(flow).toHaveAttribute("data-step", "1");
 
+    // The server sends visible HTML first. Wait until React has taken over the
+    // player, otherwise a slow machine loses the first key press.
+    await page.waitForFunction(() => {
+      const button = [...document.querySelectorAll("button")].find(
+        (node) => (node.getAttribute("aria-label") ?? node.textContent)?.trim() === "Play",
+      );
+      return !!button && Object.keys(button).some((key) => key.startsWith("__reactProps"));
+    });
+
     // Ensure focus is on the document body, then drive the player with shortcuts.
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press("Space");

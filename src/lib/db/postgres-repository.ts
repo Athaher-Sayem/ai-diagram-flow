@@ -80,6 +80,17 @@ export class PostgresLessonRepository implements LessonRepository {
     this.ready = ensureSchema(sql);
   }
 
+  async countAiRequest(): Promise<number> {
+    await this.ready;
+    const rows = await this.sql<Array<{ requests: number }>>`
+      INSERT INTO ai_usage (day, requests)
+      VALUES ((now() AT TIME ZONE 'utc')::date, 1)
+      ON CONFLICT (day) DO UPDATE SET requests = ai_usage.requests + 1
+      RETURNING requests
+    `;
+    return rows[0].requests;
+  }
+
   async insert(lesson: StoredLesson): Promise<void> {
     await this.ready;
     await this.sql`
