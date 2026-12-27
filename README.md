@@ -21,6 +21,25 @@ Type any topic or paste study material. Theater Mode plans a chapter outline fir
 - **Rate limiting** — fixed-window limits per IP/visitor on lesson generation and follow-ups (429 with `Retry-After`).
 - **Daily AI limit** — at most `AI_DAILY_LIMIT` new lessons and follow-ups per UTC day for all visitors together, counted in PostgreSQL. This caps AI requests even without Redis, where the per-visitor limits are kept separately by each server. If the count cannot be read, new AI work stops.
 
+## How it fits together
+
+```mermaid
+flowchart TD
+    T[Topic or study material] --> L[Rate limit]
+    L --> H{Made before?}
+    H -->|yes| R[Lesson page]
+    H -->|no| B{Daily AI limit left?}
+    B -->|no| X[Try again tomorrow]
+    B -->|yes| P[AI plans the chapters]
+    P --> S[Diagram scene, checked]
+    P --> W[Written lesson]
+    S --> R
+    W --> R
+    R --> D[(PostgreSQL)]
+    R --> F[Follow-up questions]
+    D --> H
+```
+
 ## Stack
 
 Next.js 16 (App Router, TypeScript) · React 19 · Tailwind CSS 4 + modular editorial CSS · React Flow (`@xyflow/react`) · Motion · elkjs · Zustand · Zod · server-only OpenAI-compatible Chat Completions adapter (SSE streaming; provider/model/key/base URL from `AI_*` env) · `postgres` (postgres.js) for PostgreSQL · `@upstash/redis` for the Upstash REST path and a small RESP client for `REDIS_URL` · Playwright + axe-core + Vitest.
