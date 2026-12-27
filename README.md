@@ -185,3 +185,7 @@ tests/                    unit/, integration/, e2e/, fixtures/
 - Redis Marketplace provisioning on Vercel required an interactive browser terms acceptance, so the deployed site uses the PostgreSQL `topic_hash` fallback for repeat topics. The Redis adapters are implemented and verified against a real Redis server locally and activate as soon as `UPSTASH_REDIS_REST_URL`/`UPSTASH_REDIS_REST_TOKEN` or `REDIS_URL` are present in the deployment environment.
 - Share links remain public read-only until revoked; revoking returns 404 for the old URL while the lesson stays in the owner's library.
 - No login, payments, or file upload.
+
+## Licence
+
+[MIT](LICENSE).
