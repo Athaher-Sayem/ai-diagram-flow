@@ -57,6 +57,8 @@ export interface LessonRepository {
   deleteOwned(id: string, ownerId: string): Promise<boolean>;
   /** Clears the public share id only when the lesson belongs to the given visitor. */
   clearShareId(id: string, ownerId: string): Promise<boolean>;
+  /** Adds one to today's (UTC) count of AI requests by all visitors; returns the new count. */
+  countAiRequest(): Promise<number>;
 }
 
 function summarize(lesson: StoredLesson): LessonSummary {
@@ -78,6 +80,14 @@ function summarize(lesson: StoredLesson): LessonSummary {
  */
 export class MemoryLessonRepository implements LessonRepository {
   private readonly lessons = new Map<string, StoredLesson>();
+  private aiRequests = { day: "", count: 0 };
+
+  async countAiRequest(): Promise<number> {
+    const day = new Date().toISOString().slice(0, 10);
+    if (this.aiRequests.day !== day) this.aiRequests = { day, count: 0 };
+    this.aiRequests.count += 1;
+    return this.aiRequests.count;
+  }
 
   async insert(lesson: StoredLesson): Promise<void> {
     if (this.lessons.has(lesson.id)) {

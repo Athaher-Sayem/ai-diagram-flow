@@ -22,6 +22,10 @@ const SCHEMA_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS lessons_owner_updated_idx ON lessons (owner_id, updated_at DESC)`,
   `CREATE INDEX IF NOT EXISTS lessons_topic_hash_updated_idx ON lessons (topic_hash, updated_at DESC)`,
   `CREATE INDEX IF NOT EXISTS lessons_share_id_idx ON lessons (share_id)`,
+  `CREATE TABLE IF NOT EXISTS ai_usage (
+    day date PRIMARY KEY,
+    requests integer NOT NULL
+  )`,
 ];
 
 type DbGlobal = typeof globalThis & {

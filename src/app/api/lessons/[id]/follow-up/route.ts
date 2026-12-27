@@ -4,6 +4,7 @@ import { generateAnswer } from "@/lib/ai/answer-generator";
 import { planFollowUp } from "@/lib/ai/followup-planner";
 import { LlmProviderError } from "@/lib/ai/provider";
 import { generateValidatedScene } from "@/lib/ai/scene-generator";
+import { checkDailyAiLimit } from "@/lib/http/daily-limit";
 import { checkScopeRateLimit, rateLimitResponse } from "@/lib/http/rate-limit";
 import { createSseResponse } from "@/lib/http/sse-response";
 import type { LessonEventMap, LessonEventName } from "@/lib/lessons/events";
@@ -105,6 +106,9 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
       message: "This lesson is no longer available. Generate it again to ask a follow-up.",
     });
   }
+
+  const stopped = await checkDailyAiLimit(repository, { "Set-Cookie": cookie });
+  if (stopped) return stopped;
 
   const lesson = base;
   const basePlan =

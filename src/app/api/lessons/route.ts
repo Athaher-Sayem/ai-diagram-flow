@@ -10,6 +10,7 @@ import {
   writeCachedLesson,
   type CachedLessonContent,
 } from "@/lib/cache/lesson-cache";
+import { checkDailyAiLimit } from "@/lib/http/daily-limit";
 import { checkScopeRateLimit, rateLimitResponse } from "@/lib/http/rate-limit";
 import { createSseResponse } from "@/lib/http/sse-response";
 import type { LessonEventMap, LessonEventName } from "@/lib/lessons/events";
@@ -170,6 +171,9 @@ export async function POST(request: Request): Promise<Response> {
       send("done", { lessonId, saved, cached: true, diagramFailed: false });
     }, sseOptions);
   }
+
+  const stopped = await checkDailyAiLimit(repository, { "Set-Cookie": cookie });
+  if (stopped) return stopped;
 
   return createSseResponse(async (emitRaw) => {
     const send = <K extends LessonEventName>(event: K, data: LessonEventMap[K]) => {

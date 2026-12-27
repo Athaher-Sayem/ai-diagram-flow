@@ -1,7 +1,7 @@
 // @vitest-environment node
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/lessons/route";
 import { MemoryKeyValueStore, setKeyValueStore } from "@/lib/cache";
 import { readCachedLesson } from "@/lib/cache/lesson-cache";
@@ -346,6 +346,18 @@ describe("POST /api/lessons", () => {
     const history = await getLessonRepository().listByOwner(visitorId, 10);
     expect(history).toHaveLength(2);
     expect(history[0].chapterCount).toBe(4);
+  });
+
+  it("stops new lessons at the daily limit without calling the provider", async () => {
+    vi.stubEnv("AI_DAILY_LIMIT", "1");
+    try {
+      await getLessonRepository().countAiRequest();
+      const response = await POST(makeRequest({ input: "How does DNS work?" }));
+      expect(response.status).toBe(429);
+      expect(requests).toHaveLength(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("repairs an invalid scene with a second call, then writes the answer", async () => {
